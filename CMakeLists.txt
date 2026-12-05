@@ -175,6 +175,13 @@ if(BUILD_PACKAGER AND NOT BUILD_CONTAINER_TOOLS)
   message(STATUS "BUILD_PACKAGER is deprecated; treating as BUILD_CONTAINER_TOOLS=ON")
   set(BUILD_CONTAINER_TOOLS ON)
 endif()
+
+option(BUILD_ENCRYPTION_TOOLS "Build encryption/decryption support using CENC spec" OFF)
+if(BUILD_ENCRYPTION_TOOLS AND NOT BUILD_CONTAINER_TOOLS)
+  message(STATUS "BUILD_ENCRYPTION_TOOLS is enabled; Automatically enabling BUILD_CONTAINER_TOOLS=ON")
+  set(BUILD_CONTAINER_TOOLS ON)
+endif()
+
 if(BUILD_CONTAINER_TOOLS)
   message(STATUS "Building container tools (av2_mux / av2_demux) with libisomedia")
 
@@ -276,6 +283,10 @@ if(NOT EMSCRIPTEN)
     ${CMAKE_BINARY_DIR}/av2_obuConfigVersion.cmake
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/av2_obu
   )
+endif()
+
+if(BUILD_ENCRYPTION_TOOLS)
+  find_package(OpenSSL QUIET) # for hashing
 endif()
 
 # ---- Tests ----
