@@ -6,6 +6,7 @@ add_executable(av2_demux
 target_link_libraries(av2_demux
   PRIVATE
     av2_obu
+    av2_cenc
     CLI11::CLI11
     libisomediafile
 )

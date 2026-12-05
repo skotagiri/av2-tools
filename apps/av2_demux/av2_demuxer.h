@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace av2_obu {
 
@@ -21,6 +22,12 @@ namespace av2_obu {
 class Av2Demuxer {
  public:
   bool demux(const std::string& input_mp4, const std::string& output_obu);
+
+  // AES-128 key for CENC protected input (16 bytes).
+  void set_key(std::vector<uint8_t> key) { key_ = std::move(key); }
+
+ private:
+  std::vector<uint8_t> key_;
 };
 
 }  // namespace av2_obu

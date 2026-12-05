@@ -27,6 +27,8 @@ int main(int argc, char** argv) {
   app.add_option("input", input,
                  "Input MP4 file (must contain an 'av2E' or 'av2e' video track)")->required();
   app.add_option("-o,--output", output, "Output AV2 elementary bitstream (.obu)")->required();
+  std::string key_hex;
+  app.add_option("--key", key_hex, "AES-128 key (32 hex digits) for CENC protected input");
   app.add_flag("-v,--verbose", verbose, "Enable verbose/debug logging");
 
   CLI11_PARSE(app, argc, argv);
@@ -37,6 +39,19 @@ int main(int argc, char** argv) {
   spdlog::set_pattern("[%H:%M:%S.%e] [%^%l%$] %v");
 
   av2_obu::Av2Demuxer demuxer;
+  if (!key_hex.empty()) {
+    std::vector<uint8_t> key;
+    if (key_hex.size() == 32) {
+      for (size_t i = 0; i < 32; i += 2) {
+        key.push_back(static_cast<uint8_t>(std::stoi(key_hex.substr(i, 2), nullptr, 16)));
+      }
+    }
+    if (key.size() != 16) {
+      spdlog::error("--key must be 32 hex digits");
+      return 2;
+    }
+    demuxer.set_key(std::move(key));
+  }
   if (!demuxer.demux(input, output)) {
     spdlog::error("Demuxing failed");
     return 1;

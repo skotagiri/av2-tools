@@ -19,6 +19,7 @@ target_include_directories(av2_mux
 target_link_libraries(av2_mux
   PRIVATE
     av2_obu       # Brings spdlog and nlohmann_json transitively
+    av2_cenc
     CLI11::CLI11
     libisomediafile   # ISOBMFF reference SW from MPEG
 )

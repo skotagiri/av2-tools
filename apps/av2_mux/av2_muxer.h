@@ -16,7 +16,11 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
+
+#include <av2_cenc/cbcs_sample_encryptor.h>
+#include <av2_cenc/tile_sidecar.h>
 
 #include "av2_codec_config.h"
 #include "colr_info.h"
@@ -48,11 +52,16 @@ public:
 
   bool package(const OBUParser& parser, const std::string& output_path);
 
+  // Per-sample CENC SAI, in sample order; empty unless encryption is enabled.
+  const std::vector<av2_cenc::SampleSai>& sample_sai() const { return sample_sai_; }
+
 private:
   bool setup_video_track(const OBUParser& parser);
   bool check_doh_lifter_supported(const OBUParser& parser);
   bool write_tu(const TemporalUnit& tu, uint32_t tu_index, int32_t composition_offset);
-  bool assemble_sample_bytes(const TemporalUnit& tu, std::vector<uint8_t>& out);
+  bool assemble_sample_bytes(const TemporalUnit& tu, std::vector<uint8_t>& out,
+                             std::vector<av2_cenc::ObuSpan>* spans = nullptr);
+  bool init_encryption(const OBUParser& parser);
   std::vector<int32_t> compute_composition_offsets(const OBUParser& parser,
                                                    const std::vector<TemporalUnit>& tus,
                                                    uint32_t start, uint32_t end);
@@ -76,6 +85,12 @@ private:
   std::vector<uint32_t> tu_desc_idx_;
 
   bool use_inband_ = false;
+
+  // Encryption state (cbcs): sidecar entry per tile group OBU, keyed by stream offset.
+  av2_cenc::CbcsConfig cbcs_;
+  std::vector<av2_cenc::TileGroupSidecar> sidecar_;
+  std::unordered_map<int64_t, size_t> sidecar_by_pos_;
+  std::vector<av2_cenc::SampleSai> sample_sai_;
 
   // Lowest non-global obu_xlayer_id among frame OBUs (all layers share timing info)
   uint32_t base_xlayer_id_ = 0;

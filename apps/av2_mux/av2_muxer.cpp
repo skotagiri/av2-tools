@@ -45,6 +45,7 @@ bool Av2Muxer::package(const OBUParser& parser, const std::string& output_path) 
     return false;
   }
 
+  if (!init_encryption(parser)) return false;
   if (!setup_video_track(parser)) return false;
 
   const auto& tus = parser.temporal_units();
@@ -472,7 +473,19 @@ bool Av2Muxer::check_doh_lifter_supported(const OBUParser& parser) {
 
 bool Av2Muxer::write_tu(const TemporalUnit& tu, uint32_t tu_index, int32_t composition_offset) {
   std::vector<uint8_t> bytes;
-  if (!assemble_sample_bytes(tu, bytes)) return false;
+  std::vector<av2_cenc::ObuSpan> spans;
+  if (!assemble_sample_bytes(tu, bytes, strategy_.encryption.enabled ? &spans : nullptr)) {
+    return false;
+  }
+  if (strategy_.encryption.enabled) {
+    av2_cenc::SampleSai sai;
+    std::string err;
+    if (!av2_cenc::cbcs_encrypt_sample(cbcs_, spans, bytes, sai, err)) {
+      MUX_ERROR("Encryption failed for TU {}: {}", tu_index, err);
+      return false;
+    }
+    sample_sai_.push_back(std::move(sai));
+  }
   uint32_t desc_idx = tu_desc_idx_[tu_index];
   return writer_.add_sample(bytes, strategy_.default_sample_duration, tu.is_sync_sample(),
                             composition_offset, desc_idx);
@@ -518,13 +531,80 @@ std::vector<int32_t> Av2Muxer::compute_composition_offsets(
   return offsets;
 }
 
-bool Av2Muxer::assemble_sample_bytes(const TemporalUnit& tu, std::vector<uint8_t>& out) {
+bool Av2Muxer::init_encryption(const OBUParser& parser) {
+  const auto& enc = strategy_.encryption;
+  if (!enc.enabled) return true;
+  if (enc.key.size() != 16 || enc.kid.size() != 16 || enc.iv.size() != 16) {
+    MUX_ERROR("cbcs needs a 16-byte key, KID and constant IV");
+    return false;
+  }
+  std::copy(enc.key.begin(), enc.key.end(), cbcs_.key.begin());
+  std::copy(enc.kid.begin(), enc.kid.end(), cbcs_.kid.begin());
+  std::copy(enc.iv.begin(), enc.iv.end(), cbcs_.constant_iv.begin());
+  cbcs_.pattern = {static_cast<uint8_t>(enc.pattern_crypt_block_count),
+                   static_cast<uint8_t>(enc.pattern_skip_block_count)};
+  if (!av2_cenc::is_allowed_pattern(cbcs_.pattern)) {
+    MUX_ERROR("cbcs pattern must be 1:9, 5:5 or 10:0");
+    return false;
+  }
+  if (enc.tile_sidecar_path.empty()) {
+    MUX_ERROR("--tile-layout is required for encryption (tile layout parsing is not implemented)");
+    return false;
+  }
+  std::string err;
+  if (!av2_cenc::load_tile_sidecar(enc.tile_sidecar_path, sidecar_, err)) {
+    MUX_ERROR("{}", err);
+    return false;
+  }
+  // Sidecar entries line up with tile group OBUs in stream order, whatever TUs are muxed.
+  size_t idx = 0;
+  for (const auto& obu : parser.obus()) {
+    if (!is_tile_group(obu->type())) continue;
+    if (idx >= sidecar_.size()) {
+      MUX_ERROR("tile layout has {} entries but the stream has more tile groups", sidecar_.size());
+      return false;
+    }
+    const auto& pos = obu->position();
+    if (sidecar_[idx].payload_bytes != pos.payload_size) {
+      MUX_ERROR("tile layout entry {} does not match the stream (payload {} vs {})", idx,
+                sidecar_[idx].payload_bytes, pos.payload_size);
+      return false;
+    }
+    sidecar_by_pos_[static_cast<int64_t>(pos.start_pos)] = idx++;
+  }
+  if (idx != sidecar_.size()) {
+    MUX_ERROR("tile layout has {} entries but the stream has {} tile groups", sidecar_.size(), idx);
+    return false;
+  }
+  return true;
+}
+
+bool Av2Muxer::assemble_sample_bytes(const TemporalUnit& tu, std::vector<uint8_t>& out,
+                                     std::vector<av2_cenc::ObuSpan>* spans) {
   out.clear();
+  if (spans) spans->clear();
   const bool keep_td = !strategy_.drop_temporal_delimiters;
   const bool strip_config = !use_inband_;
   for (const auto* obu : tu.sample_obus(keep_td, strip_config)) {
     const auto& pos = obu->position();
     size_t total = pos.size_field_len + pos.header_len + pos.payload_size;
+    if (spans) {
+      av2_cenc::ObuSpan span;
+      span.size = total;
+      if (is_tile_group(obu->type())) {
+        const auto it = sidecar_by_pos_.find(static_cast<int64_t>(pos.start_pos));
+        if (it == sidecar_by_pos_.end()) {
+          MUX_ERROR("no tile layout for tile group OBU at offset {}",
+                    static_cast<long long>(pos.start_pos));
+          return false;
+        }
+        const size_t base = pos.size_field_len + pos.header_len;
+        for (const auto& t : sidecar_[it->second].tiles) {
+          span.protected_ranges.push_back({base + t.off, t.len});
+        }
+      }
+      spans->push_back(std::move(span));
+    }
     size_t prev = out.size();
     out.resize(prev + total);
 

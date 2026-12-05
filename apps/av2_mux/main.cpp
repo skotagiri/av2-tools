@@ -13,9 +13,13 @@
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <spdlog/spdlog.h>
 
+#include <fstream>
+#include <iterator>
+
 #include "av2_muxer.h"
 #include "mux_log.h"
 #include "mux_strategy.h"
+#include <av2_cenc/mp4_cenc_edit.h>
 #include <av2_obu/av2_obu.h>
 #include <av2_obu/version.h>
 
@@ -33,6 +37,31 @@ static void setup_logging(bool verbose) {
 
   spdlog::set_pattern("[%H:%M:%S.%e] [%^%l%$] %v");
   mux_log().set_pattern("[%H:%M:%S.%e] [%^%l%$] %v");
+}
+
+static bool parse_hex16(const std::string& hex, std::vector<uint8_t>& out) {
+  if (hex.size() != 32) return false;
+  out.clear();
+  for (size_t i = 0; i < 32; i += 2) {
+    char* end = nullptr;
+    const std::string byte = hex.substr(i, 2);
+    const long v = std::strtol(byte.c_str(), &end, 16);
+    if (end != byte.c_str() + 2) return false;
+    out.push_back(static_cast<uint8_t>(v));
+  }
+  return true;
+}
+
+static bool parse_pattern(const std::string& spec, uint32_t& crypt, uint32_t& skip) {
+  const auto colon = spec.find(':');
+  if (colon == std::string::npos) return false;
+  try {
+    crypt = static_cast<uint32_t>(std::stoul(spec.substr(0, colon)));
+    skip = static_cast<uint32_t>(std::stoul(spec.substr(colon + 1)));
+  } catch (...) {
+    return false;
+  }
+  return true;
 }
 
 int main(int argc, char** argv) {
@@ -74,6 +103,15 @@ int main(int argc, char** argv) {
                "Emit fragmented MP4 (empty moov + moof/mdat fragments split at sync samples)");
   app.add_option("--fragment-duration", opts.fragment_duration_ms,
                  "Target fragment duration in ms (implies --fragmented; 0 = split at sync samples)");
+  app.add_option("--encrypt", opts.encrypt_scheme,
+                 "Protect samples with Common Encryption; only 'cbcs' is supported")
+    ->check(CLI::IsMember({"cbcs"}));
+  app.add_option("--key", opts.key_hex, "AES-128 key, 32 hex digits");
+  app.add_option("--kid", opts.kid_hex, "Key ID, 32 hex digits");
+  app.add_option("--iv", opts.iv_hex, "cbcs constant IV, 32 hex digits");
+  app.add_option("--pattern", opts.pattern, "cbcs crypt:skip block pattern: 1:9, 5:5 or 10:0");
+  app.add_option("--tile-layout", opts.tile_sidecar_path,
+                 "Tile layout sidecar (JSON lines from the AVM tile dump), required with --encrypt");
   app.add_flag("-v,--verbose", verbose, "Enable verbose/debug logging");
 
   CLI11_PARSE(app, argc, argv);
@@ -99,7 +137,24 @@ int main(int argc, char** argv) {
     return 1;
   }
 
-  const MuxStrategy strategy = determine_strategy(parser.get_statistics(), opts);
+  MuxStrategy strategy = determine_strategy(parser.get_statistics(), opts);
+  if (strategy.encryption.enabled) {
+    if (!parse_hex16(opts.key_hex, strategy.encryption.key) ||
+        !parse_hex16(opts.kid_hex, strategy.encryption.kid) ||
+        !parse_hex16(opts.iv_hex, strategy.encryption.iv)) {
+      MUX_ERROR("--key, --kid and --iv must each be 32 hex digits");
+      return 2;
+    }
+    if (!parse_pattern(opts.pattern, strategy.encryption.pattern_crypt_block_count,
+                       strategy.encryption.pattern_skip_block_count)) {
+      MUX_ERROR("--pattern must look like 1:9");
+      return 2;
+    }
+    if (opts.fragmented || opts.fragment_duration_ms > 0) {
+      MUX_ERROR("encryption of fragmented output is not implemented yet");
+      return 2;
+    }
+  }
   log_stream_summary(parser);
 
   if (parser.temporal_units().empty()) {
@@ -111,6 +166,28 @@ int main(int argc, char** argv) {
   if (!muxer.package(parser, output)) {
     MUX_ERROR("Muxing failed");
     return 1;
+  }
+  if (strategy.encryption.enabled) {
+    std::ifstream in(output, std::ios::binary);
+    std::vector<uint8_t> clear((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    av2_cenc::CbcsConfig cfg;
+    std::copy(strategy.encryption.kid.begin(), strategy.encryption.kid.end(), cfg.kid.begin());
+    cfg.pattern = {static_cast<uint8_t>(strategy.encryption.pattern_crypt_block_count),
+                   static_cast<uint8_t>(strategy.encryption.pattern_skip_block_count)};
+    std::copy(strategy.encryption.iv.begin(), strategy.encryption.iv.end(), cfg.constant_iv.begin());
+    std::vector<uint8_t> protected_file;
+    std::string err;
+    if (!av2_cenc::protect_mp4(clear, av2_cenc::kSchemeCbcs, av2_cenc::make_cbcs_tenc(cfg),
+                               muxer.sample_sai(), protected_file, err)) {
+      MUX_ERROR("Failed to write CENC boxes: {}", err);
+      return 1;
+    }
+    std::ofstream outf(output, std::ios::binary | std::ios::trunc);
+    outf.write(reinterpret_cast<const char*>(protected_file.data()),
+               static_cast<std::streamsize>(protected_file.size()));
+    MUX_INFO("Protected {} samples with cbcs ({}:{})", muxer.sample_sai().size(),
+             strategy.encryption.pattern_crypt_block_count,
+             strategy.encryption.pattern_skip_block_count);
   }
   return 0;
 }

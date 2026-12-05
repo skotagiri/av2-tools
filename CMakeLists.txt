@@ -60,6 +60,8 @@ target_sources(av2_obu
     src/core/temporal_unit.cpp
     src/core/frame_header_info.cpp
     src/core/tile_group_header.cpp
+    src/core/tile_grid.cpp
+    src/core/tile_group_layout.cpp
 
     # Specific OBU implementations
     src/obus/sequence_header_obu.cpp
@@ -225,6 +227,19 @@ if(BUILD_CONTAINER_TOOLS)
   # Make libisomedia available
   FetchContent_MakeAvailable(libisomedia)
 
+  # AES for Common Encryption (cbcs); library only, no programs or tests
+  FetchContent_Declare(
+    mbedtls
+    URL      https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.2/mbedtls-3.6.2.tar.bz2
+    URL_HASH SHA256=8b54fb9bcf4d5a7078028e0520acddefb7900b3e66fec7f7175bb5b7d85ccdca
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  )
+  set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
+  set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+  set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
+  FetchContent_MakeAvailable(mbedtls)
+
+  add_subdirectory(src/cenc)
   add_subdirectory(apps/av2_mux)
   add_subdirectory(apps/av2_demux)
 else()
