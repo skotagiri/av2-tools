@@ -68,13 +68,15 @@ struct MuxStrategy {
     bool daisy_chain_sidx = false;
   } fragmentation;
 
-  // Hooks for CENC; not yet wired through.
+  // Common Encryption (cbcs, single key, constant IV).
   struct Encryption {
     bool enabled = false;
-    uint32_t scheme = 0;
-    std::vector<uint8_t> kid;
-    uint32_t pattern_crypt_block_count = 0;
-    uint32_t pattern_skip_block_count = 0;
+    std::vector<uint8_t> kid;   // 16 bytes
+    std::vector<uint8_t> key;   // 16 bytes
+    std::vector<uint8_t> iv;    // 16 bytes, constant IV
+    uint32_t pattern_crypt_block_count = 1;
+    uint32_t pattern_skip_block_count = 9;
+    std::string tile_sidecar_path;  // AVM tile layout dump, one line per tile group OBU
   } encryption;
 };
 
@@ -89,6 +91,13 @@ struct UserOptions {
   std::string colr_override;
   bool fragmented = false;
   uint32_t fragment_duration_ms = 0;
+  // Encryption (all hex strings are 32 digits); empty encrypt_scheme means clear.
+  std::string encrypt_scheme;
+  std::string key_hex;
+  std::string kid_hex;
+  std::string iv_hex;
+  std::string pattern = "1:9";
+  std::string tile_sidecar_path;
 };
 
 // Accepts either a CICP profile name (see colr_info.h::supported_colr_profile_names())

@@ -11,6 +11,9 @@
 
 #include "av2_demuxer.h"
 
+#include <av2_cenc/cbcs_sample_encryptor.h>
+#include <av2_cenc/mp4_cenc_edit.h>
+
 #include <cstring>
 #include <fstream>
 #include <map>
@@ -27,6 +30,7 @@ namespace {
 
 constexpr uint32_t kSampleEntryTypeAv2E = MP4_FOUR_CHAR_CODE('a', 'v', '2', 'E');
 constexpr uint32_t kSampleEntryTypeAv2e = MP4_FOUR_CHAR_CODE('a', 'v', '2', 'e');
+constexpr uint32_t kSampleEntryTypeEncv = MP4_FOUR_CHAR_CODE('e', 'n', 'c', 'v');
 constexpr uint32_t kAtomTypeAv2C = MP4_FOUR_CHAR_CODE('a', 'v', '2', 'C');
 constexpr uint32_t kAtomTypeAv2c = MP4_FOUR_CHAR_CODE('a', 'v', '2', 'c');
 
@@ -110,13 +114,19 @@ bool sample_has_rap_frame(const std::vector<AnnexBObuSlice>& obus) {
 }
 
 // Find the first track whose sample entry type is 'av2E' or 'av2e'.
-uint32_t find_av2_track(MP4Movie movie, uint32_t* out_track_count, uint32_t* out_entry_type) {
+uint32_t find_av2_track(MP4Movie movie, uint32_t* out_track_count, uint32_t* out_entry_type,
+                        uint32_t protected_original_format = 0) {
   uint32_t count = 0;
   if (MP4GetMovieTrackCount(movie, &count) != MP4NoErr) return 0;
   if (out_track_count) *out_track_count = count;
   for (uint32_t i = 1; i <= count; ++i) {
     uint32_t entry_type = 0;
     if (MP4GetMovieIndTrackSampleEntryType(movie, i, &entry_type) != MP4NoErr) continue;
+    if (entry_type == kSampleEntryTypeEncv &&
+        (protected_original_format == kSampleEntryTypeAv2E ||
+         protected_original_format == kSampleEntryTypeAv2e)) {
+      entry_type = protected_original_format;
+    }
     if (entry_type == kSampleEntryTypeAv2E || entry_type == kSampleEntryTypeAv2e) {
       if (out_entry_type) *out_entry_type = entry_type;
       return i;
@@ -182,6 +192,38 @@ bool read_config_atom_payload(MP4Media media, uint32_t desc_index, uint32_t& out
 bool Av2Demuxer::demux(const std::string& input_mp4, const std::string& output_obu) {
   spdlog::debug("Demuxing {} -> {}", input_mp4, output_obu);
 
+  // CENC: read the protection info up front; samples are decrypted below.
+  av2_cenc::ProtectionInfo protection;
+  bool is_protected = false;
+  {
+    std::ifstream in(input_mp4, std::ios::binary);
+    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::string perr;
+    is_protected = av2_cenc::read_protection(bytes, protection, perr);
+  }
+  av2_cenc::CbcsConfig cbcs;
+  if (is_protected) {
+    const auto& sinf = protection.sinf;
+    if (sinf.scheme_type != av2_cenc::kSchemeCbcs || !sinf.tenc) {
+      spdlog::error("Unsupported protection scheme (only cbcs is implemented)");
+      return false;
+    }
+    if (key_.size() != 16) {
+      spdlog::error("{} is CENC protected; pass --key with the 16-byte AES key", input_mp4);
+      return false;
+    }
+    const auto& t = *sinf.tenc;
+    if (t.default_per_sample_iv_size != 0 || t.default_constant_iv.size() != 16) {
+      spdlog::error("Only cbcs with a 16-byte constant IV is implemented");
+      return false;
+    }
+    std::copy(key_.begin(), key_.end(), cbcs.key.begin());
+    std::copy(t.default_constant_iv.begin(), t.default_constant_iv.end(), cbcs.constant_iv.begin());
+    cbcs.pattern = {t.default_crypt_byte_block, t.default_skip_byte_block};
+    spdlog::debug("cbcs protected, pattern {}:{}", cbcs.pattern.crypt_byte_block,
+                  cbcs.pattern.skip_byte_block);
+  }
+
   MP4Movie movie = nullptr;
   if (MP4OpenMovieFile(&movie, input_mp4.c_str(), MP4OpenMovieNormal) != MP4NoErr || !movie) {
     spdlog::error("Failed to open {}", input_mp4);
@@ -190,7 +232,8 @@ bool Av2Demuxer::demux(const std::string& input_mp4, const std::string& output_o
 
   uint32_t track_count = 0;
   uint32_t entry_type = 0;
-  uint32_t track_idx = find_av2_track(movie, &track_count, &entry_type);
+  uint32_t track_idx = find_av2_track(movie, &track_count, &entry_type,
+                                    is_protected ? protection.sinf.original_format : 0);
   if (track_idx == 0) {
     spdlog::error("No AV2 video track ('av2E' or 'av2e') found in {} ({} track(s) total)",
                   input_mp4, track_count);
@@ -326,6 +369,24 @@ bool Av2Demuxer::demux(const std::string& input_mp4, const std::string& output_o
     const SampleEntryConfig& cfg = cfg_it->second;
 
     const uint8_t* sample_data = reinterpret_cast<const uint8_t*>(*sample_h);
+    std::vector<uint8_t> decrypted;
+    if (is_protected) {
+      if (i > protection.sai.size()) {
+        spdlog::error("Sample {} has no CENC sample auxiliary information", i);
+        MP4DisposeHandle(sample_h);
+        MP4DisposeMovie(movie);
+        return false;
+      }
+      decrypted.assign(sample_data, sample_data + size);
+      std::string derr;
+      if (!av2_cenc::cbcs_decrypt_sample(cbcs, protection.sai[i - 1], decrypted, derr)) {
+        spdlog::error("Sample {}: {}", i, derr);
+        MP4DisposeHandle(sample_h);
+        MP4DisposeMovie(movie);
+        return false;
+      }
+      sample_data = decrypted.data();
+    }
     auto sample_slices = split_annexb_obus(sample_data, size);
 
     // Step 1: Write Temporal Delimiter OBU.
