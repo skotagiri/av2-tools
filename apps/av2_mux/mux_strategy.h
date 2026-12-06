@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "colr_info.h"
+#include "protection.h"
 #include <av2_obu/core/obu_parser.h>
 
 namespace av2_obu {
@@ -89,6 +90,7 @@ struct UserOptions {
   std::string colr_override;
   bool fragmented = false;
   uint32_t fragment_duration_ms = 0;
+  std::optional<ProtectionStrategy> keyspec;
 };
 
 // Accepts either a CICP profile name (see colr_info.h::supported_colr_profile_names())
