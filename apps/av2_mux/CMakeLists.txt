@@ -13,6 +13,11 @@ add_executable(av2_mux
         protection.h
 )
 
+if(BUILD_ENCRYPTION_TOOLS)
+  target_sources(av2_mux PRIVATE mp4_protection.cpp)
+  target_compile_definitions(av2_mux PRIVATE AV2_ENCRYPTION=1)
+endif()
+
 target_include_directories(av2_mux
   PRIVATE
     ${libisomedia_SOURCE_DIR}/IsoLib/libisomediafile/src
