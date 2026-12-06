@@ -154,3 +154,31 @@ if(BUILD_ENCRYPTION_TOOLS)
     $<$<CXX_COMPILER_ID:MSVC>:/W4 /Od>
   )
 endif()
+
+if(BUILD_ENCRYPTION_TOOLS)
+  add_executable(test_subsample_mapper
+    core/test_subsample_mapper.cpp
+    ${CMAKE_SOURCE_DIR}/apps/av2_mux/subsample_mapper.cpp
+  )
+
+  target_link_libraries(test_subsample_mapper
+    PRIVATE
+      gtest_main
+      gtest
+  )
+
+  target_include_directories(test_subsample_mapper
+    PRIVATE
+      ${CMAKE_SOURCE_DIR}/apps/av2_mux
+  )
+
+  add_test(NAME SubsampleMapperTests COMMAND test_subsample_mapper)
+
+  set_property(TARGET test_subsample_mapper PROPERTY CXX_STANDARD 17)
+  set_property(TARGET test_subsample_mapper PROPERTY CXX_STANDARD_REQUIRED ON)
+
+  target_compile_options(test_subsample_mapper PRIVATE
+    $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -g -O0>
+    $<$<CXX_COMPILER_ID:MSVC>:/W4 /Od>
+  )
+endif()
