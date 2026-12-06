@@ -84,3 +84,26 @@ if(BUILD_CONTAINER_TOOLS)
     $<$<CXX_COMPILER_ID:MSVC>:/W4 /Od>
   )
 endif()
+
+if(BUILD_ENCRYPTION_TOOLS)
+  add_executable(test_cenc_atoms
+    core/test_cenc_atoms.cpp
+  )
+
+  target_link_libraries(test_cenc_atoms
+    PRIVATE
+      libisomediafile
+      gtest_main
+      gtest
+  )
+
+  add_test(NAME CencAtomsTests COMMAND test_cenc_atoms)
+
+  set_property(TARGET test_cenc_atoms PROPERTY CXX_STANDARD 17)
+  set_property(TARGET test_cenc_atoms PROPERTY CXX_STANDARD_REQUIRED ON)
+
+  target_compile_options(test_cenc_atoms PRIVATE
+    $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -g -O0>
+    $<$<CXX_COMPILER_ID:MSVC>:/W4 /Od>
+  )
+endif()

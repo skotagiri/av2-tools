@@ -224,6 +224,12 @@ if(BUILD_CONTAINER_TOOLS)
       COMMAND sed -i.bak
       "s/if(self->data_offset != 0) flags |= trun_data_offset_present/flags |= trun_data_offset_present/"
       IsoLib/libisomediafile/src/TrackFragmentRunAtom.c
+    # CENC atoms (tenc/senc/pssh, saiz v1/v2); no-op unless BUILD_ENCRYPTION_TOOLS=ON.
+    COMMAND ${CMAKE_COMMAND}
+      -DLIBISOMEDIA_SRC=.
+      -DOVERLAY=${CMAKE_CURRENT_SOURCE_DIR}/third_party/isobmff-cenc
+      -DENABLE=${BUILD_ENCRYPTION_TOOLS}
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/third_party/isobmff-cenc/apply.cmake
   )
 
   # Configure isobmff to build library only (no submodules, no examples)
