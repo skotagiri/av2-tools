@@ -69,14 +69,8 @@ struct MuxStrategy {
     bool daisy_chain_sidx = false;
   } fragmentation;
 
-  // Hooks for CENC; not yet wired through.
-  struct Encryption {
-    bool enabled = false;
-    uint32_t scheme = 0;
-    std::vector<uint8_t> kid;
-    uint32_t pattern_crypt_block_count = 0;
-    uint32_t pattern_skip_block_count = 0;
-  } encryption;
+  // Set when --keyspec is given; sample entries are written as protected.
+  std::optional<ProtectionStrategy> protection;
 };
 
 struct UserOptions {

@@ -53,6 +53,7 @@ MuxStrategy determine_strategy(const OBUParser::Statistics& stats,
   s.start_tu = user_opts.start_tu;
   s.num_samples = user_opts.num_samples;
   s.colr_override = parse_colr_override(user_opts.colr_override);
+  s.protection = user_opts.keyspec;
   s.fragmentation.enabled = user_opts.fragmented || (user_opts.fragment_duration_ms > 0);
   s.fragmentation.fragment_duration_ms = user_opts.fragment_duration_ms;
 

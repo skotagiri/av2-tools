@@ -51,6 +51,7 @@ public:
 private:
   bool setup_video_track(const OBUParser& parser);
   bool check_doh_lifter_supported(const OBUParser& parser);
+  bool protect_sample_entry(uint32_t desc_idx);
   bool write_tu(const TemporalUnit& tu, uint32_t tu_index, int32_t composition_offset);
   bool assemble_sample_bytes(const TemporalUnit& tu, std::vector<uint8_t>& out);
   std::vector<int32_t> compute_composition_offsets(const OBUParser& parser,
