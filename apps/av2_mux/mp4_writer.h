@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -25,6 +26,17 @@
 #include "colr_info.h"
 
 namespace av2_obu {
+
+// Contents of the 'schm' and 'tenc' boxes written into a protected sample entry.
+struct TrackEncryption {
+  uint32_t scheme_type = 0x63626373;  // 'cbcs'
+  uint8_t crypt_byte_block = 1;
+  uint8_t skip_byte_block = 9;
+  bool is_protected = true;
+  uint8_t per_sample_iv_size = 0;  // 0 means constant_iv is used
+  std::array<uint8_t, 16> kid{};
+  std::vector<uint8_t> constant_iv;
+};
 
 // Codec-agnostic libisomedia wrapper for a single AV2 video track. Supports
 // multiple sample entries (stsd) on the track, one per CVS whose configOBUs
@@ -58,6 +70,12 @@ public:
   // with changed configOBUs). Returns the assigned desc_idx (>= 2), or 0 on failure.
   uint32_t add_sample_entry(const OutOfBandAV2CodecConfigurationBox& av2c, uint16_t width,
                             uint16_t height, const std::optional<ColrInfo>& colr);
+
+#ifdef AV2_ENCRYPTION
+  // Turns sample entry desc_idx into 'encv' with sinf{frma, schm, schi{tenc}}. Call after the
+  // last colr/pixi/pasp for that entry and before its first add_sample().
+  bool add_protection(const TrackEncryption& encryption, uint32_t desc_idx = 1);
+#endif
 
   // Must be called before any add_sample()
   bool enable_signed_composition_offsets();

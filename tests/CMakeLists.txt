@@ -107,3 +107,42 @@ if(BUILD_ENCRYPTION_TOOLS)
     $<$<CXX_COMPILER_ID:MSVC>:/W4 /Od>
   )
 endif()
+
+if(BUILD_ENCRYPTION_TOOLS)
+  add_executable(test_mp4_protection
+    core/test_mp4_protection.cpp
+    ${CMAKE_SOURCE_DIR}/apps/av2_mux/av2_codec_config.cpp
+    ${CMAKE_SOURCE_DIR}/apps/av2_mux/mp4_writer.cpp
+    ${CMAKE_SOURCE_DIR}/apps/av2_mux/mp4_protection.cpp
+    ${CMAKE_SOURCE_DIR}/apps/av2_mux/frame_header_helpers.cpp
+    ${CMAKE_SOURCE_DIR}/apps/av2_mux/colr_info.cpp
+    ${CMAKE_SOURCE_DIR}/apps/av2_mux/mux_log.cpp
+  )
+
+  target_compile_definitions(test_mp4_protection PRIVATE AV2_ENCRYPTION=1)
+
+  target_link_libraries(test_mp4_protection
+    PRIVATE
+      av2_obu
+      libisomediafile
+      gtest_main
+      gtest
+  )
+
+  target_include_directories(test_mp4_protection
+    PRIVATE
+      ${CMAKE_SOURCE_DIR}/src
+      ${CMAKE_SOURCE_DIR}/include
+      ${CMAKE_SOURCE_DIR}/apps/av2_mux
+  )
+
+  add_test(NAME Mp4ProtectionTests COMMAND test_mp4_protection)
+
+  set_property(TARGET test_mp4_protection PROPERTY CXX_STANDARD 17)
+  set_property(TARGET test_mp4_protection PROPERTY CXX_STANDARD_REQUIRED ON)
+
+  target_compile_options(test_mp4_protection PRIVATE
+    $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -g -O0>
+    $<$<CXX_COMPILER_ID:MSVC>:/W4 /Od>
+  )
+endif()
