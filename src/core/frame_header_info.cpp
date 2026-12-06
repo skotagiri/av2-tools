@@ -19,8 +19,8 @@
 namespace av2_obu {
 
 // film_grain_config(): up to 1 + 19 bits depending on conditions; updates fhi.{apply_grain, fgm_id, grain_seed}.
-static void parse_film_grain_config(BitstreamReader& br, const AV2SequenceHeader& sh,
-                                    FrameHeaderInfo& fhi) {
+void parse_film_grain_config(BitstreamReader& br, const AV2SequenceHeader& sh,
+                             FrameHeaderInfo& fhi) {
   if (!sh.film_grain_params_present ||
       (!fhi.immediate_output_frame && !fhi.implicit_output_frame)) {
     fhi.apply_grain = 0;

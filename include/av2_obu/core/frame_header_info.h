@@ -126,4 +126,8 @@ struct FrameHeaderInfo {
   json to_json() const;
 };
 
+// film_grain_config(): reads apply_grain, fgm_id and grain_seed according to the output flags.
+void parse_film_grain_config(BitstreamReader& br, const AV2SequenceHeader& sh,
+                             FrameHeaderInfo& fhi);
+
 }  // namespace av2_obu
