@@ -247,3 +247,148 @@ TEST(CencAtomsTenc, ParsesAsSchiChild) {
   schi_atom->destroy(schi_atom);
   parsed->destroy(parsed);
 }
+
+namespace {
+
+constexpr uint8_t kSystemId[16] = {0xED, 0xEF, 0x8B, 0xA9, 0x79, 0xD6, 0x4A, 0xCE,
+                                   0xA3, 0xC8, 0x27, 0xDC, 0xD5, 0x1D, 0x21, 0xED};
+
+MP4ProtectionSystemSpecificHeaderAtomPtr new_pssh(uint32_t version) {
+  MP4AtomPtr atom = nullptr;
+  EXPECT_EQ(MP4CreateAtom(MP4ProtectionSystemSpecificHeaderAtomType, &atom), MP4NoErr);
+  auto* pssh = reinterpret_cast<MP4ProtectionSystemSpecificHeaderAtomPtr>(atom);
+  pssh->version = version;
+  std::copy(kSystemId, kSystemId + 16, pssh->SystemID);
+  return pssh;
+}
+
+void set_data(MP4ProtectionSystemSpecificHeaderAtomPtr pssh, const std::vector<uint8_t>& data) {
+  pssh->DataSize = static_cast<u32>(data.size());
+  pssh->Data = static_cast<u8*>(malloc(data.size()));
+  std::copy(data.begin(), data.end(), pssh->Data);
+}
+
+void set_kids(MP4ProtectionSystemSpecificHeaderAtomPtr pssh, uint32_t count) {
+  pssh->KID_count = count;
+  pssh->KIDs = static_cast<u8*>(malloc(count * 16));
+  for (uint32_t k = 0; k < count; ++k) {
+    std::fill(pssh->KIDs + k * 16, pssh->KIDs + (k + 1) * 16, static_cast<u8>(0x10 * (k + 1)));
+  }
+}
+
+std::vector<uint8_t> pssh_header(uint32_t size, uint8_t version) {
+  return {0, 0, 0, static_cast<uint8_t>(size), 'p', 's', 's', 'h', version, 0, 0, 0};
+}
+
+MP4Err try_parse(const std::vector<uint8_t>& bytes) {
+  MP4Handle h = nullptr;
+  EXPECT_EQ(MP4NewHandle(static_cast<u32>(bytes.size()), &h), MP4NoErr);
+  std::copy(bytes.begin(), bytes.end(), reinterpret_cast<uint8_t*>(*h));
+  MP4AtomPtr out = nullptr;
+  MP4Err err = MP4ParseAtomFromHandle(h, &out);
+  MP4DisposeHandle(h);
+  if (out)
+    out->destroy(out);
+  return err;
+}
+
+}  // namespace
+
+TEST(CencAtomsPssh, Version0) {
+  auto* pssh = new_pssh(0);
+  set_data(pssh, {0xDE, 0xAD, 0xBE, 0xEF});
+
+  std::vector<uint8_t> expected = pssh_header(12 + 16 + 4 + 4, 0);
+  expected.insert(expected.end(), kSystemId, kSystemId + 16);
+  expected.insert(expected.end(), {0, 0, 0, 4, 0xDE, 0xAD, 0xBE, 0xEF});
+
+  const auto bytes = serialize_atom(reinterpret_cast<MP4AtomPtr>(pssh));
+  EXPECT_EQ(bytes, expected);
+
+  auto* out = reinterpret_cast<MP4ProtectionSystemSpecificHeaderAtomPtr>(parse_atom(bytes));
+  ASSERT_NE(out, nullptr);
+  EXPECT_TRUE(std::equal(kSystemId, kSystemId + 16, out->SystemID));
+  EXPECT_EQ(out->KID_count, 0u);
+  ASSERT_EQ(out->DataSize, 4u);
+  EXPECT_EQ(out->Data[0], 0xDE);
+  EXPECT_EQ(out->Data[3], 0xEF);
+
+  pssh->destroy(reinterpret_cast<MP4AtomPtr>(pssh));
+  out->destroy(reinterpret_cast<MP4AtomPtr>(out));
+}
+
+TEST(CencAtomsPssh, Version1WithKids) {
+  auto* pssh = new_pssh(1);
+  set_kids(pssh, 2);
+  set_data(pssh, {0x01, 0x02, 0x03});
+
+  std::vector<uint8_t> expected = pssh_header(12 + 16 + 4 + 32 + 4 + 3, 1);
+  expected.insert(expected.end(), kSystemId, kSystemId + 16);
+  expected.insert(expected.end(), {0, 0, 0, 2});
+  expected.insert(expected.end(), 16, 0x10);
+  expected.insert(expected.end(), 16, 0x20);
+  expected.insert(expected.end(), {0, 0, 0, 3, 0x01, 0x02, 0x03});
+
+  const auto bytes = serialize_atom(reinterpret_cast<MP4AtomPtr>(pssh));
+  EXPECT_EQ(bytes, expected);
+
+  auto* out = reinterpret_cast<MP4ProtectionSystemSpecificHeaderAtomPtr>(parse_atom(bytes));
+  ASSERT_NE(out, nullptr);
+  ASSERT_EQ(out->KID_count, 2u);
+  EXPECT_EQ(out->KIDs[0], 0x10);
+  EXPECT_EQ(out->KIDs[16], 0x20);
+  EXPECT_EQ(out->DataSize, 3u);
+
+  pssh->destroy(reinterpret_cast<MP4AtomPtr>(pssh));
+  out->destroy(reinterpret_cast<MP4AtomPtr>(out));
+}
+
+TEST(CencAtomsPssh, Version1EmptyKidListAndData) {
+  auto* pssh = new_pssh(1);
+  const auto bytes = serialize_atom(reinterpret_cast<MP4AtomPtr>(pssh));
+  EXPECT_EQ(bytes.size(), 12u + 16u + 4u + 4u);
+
+  auto* out = reinterpret_cast<MP4ProtectionSystemSpecificHeaderAtomPtr>(parse_atom(bytes));
+  ASSERT_NE(out, nullptr);
+  EXPECT_EQ(out->KID_count, 0u);
+  EXPECT_EQ(out->DataSize, 0u);
+
+  pssh->destroy(reinterpret_cast<MP4AtomPtr>(pssh));
+  out->destroy(reinterpret_cast<MP4AtomPtr>(out));
+}
+
+TEST(CencAtomsPssh, SerializeRejectsKidsInVersion0) {
+  auto* pssh = new_pssh(0);
+  set_kids(pssh, 1);
+  MP4AtomPtr a = reinterpret_cast<MP4AtomPtr>(pssh);
+  ASSERT_EQ(a->calculateSize(a), MP4NoErr);
+  std::vector<uint8_t> buf(a->size);
+  EXPECT_NE(a->serialize(a, reinterpret_cast<char*>(buf.data())), MP4NoErr);
+  a->destroy(a);
+}
+
+TEST(CencAtomsPssh, ParseRejectsMalformed) {
+  // Version 2 is not defined.
+  std::vector<uint8_t> v2 = pssh_header(32, 2);
+  v2.insert(v2.end(), kSystemId, kSystemId + 16);
+  v2.insert(v2.end(), {0, 0, 0, 0});
+  EXPECT_NE(try_parse(v2), MP4NoErr);
+
+  // KID_count claims more KIDs than the box holds.
+  std::vector<uint8_t> big_count = pssh_header(36, 1);
+  big_count.insert(big_count.end(), kSystemId, kSystemId + 16);
+  big_count.insert(big_count.end(), {0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0});
+  EXPECT_NE(try_parse(big_count), MP4NoErr);
+
+  // DataSize larger than the remaining payload.
+  std::vector<uint8_t> big_data = pssh_header(36, 0);
+  big_data.insert(big_data.end(), kSystemId, kSystemId + 16);
+  big_data.insert(big_data.end(), {0, 0, 0, 8, 1, 2, 3, 4});
+  EXPECT_NE(try_parse(big_data), MP4NoErr);
+
+  // Trailing bytes after Data.
+  std::vector<uint8_t> trailing = pssh_header(38, 0);
+  trailing.insert(trailing.end(), kSystemId, kSystemId + 16);
+  trailing.insert(trailing.end(), {0, 0, 0, 2, 1, 2, 3, 4});
+  EXPECT_NE(try_parse(trailing), MP4NoErr);
+}

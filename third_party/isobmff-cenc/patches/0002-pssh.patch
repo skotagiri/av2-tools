@@ -1,0 +1,66 @@
+diff --git a/IsoLib/libisomediafile/CMakeLists.txt b/IsoLib/libisomediafile/CMakeLists.txt
+index 632dbb1..e69b980 100644
+--- a/IsoLib/libisomediafile/CMakeLists.txt
++++ b/IsoLib/libisomediafile/CMakeLists.txt
+@@ -158,6 +158,7 @@ add_library(
+     src/PCMConfigAtom.c
+     src/PrimaryItemAtom.c
+     src/ProducerReferenceTimeAtom.c
++    src/ProtectionSystemSpecificHeaderAtom.c
+     src/QTMovies.c
+     src/RestrictedSchemeInfoAtom.c
+     src/RestrictedVideoSampleEntry.c
+diff --git a/IsoLib/libisomediafile/src/MP4Atoms.c b/IsoLib/libisomediafile/src/MP4Atoms.c
+index 30c188e..952cee3 100644
+--- a/IsoLib/libisomediafile/src/MP4Atoms.c
++++ b/IsoLib/libisomediafile/src/MP4Atoms.c
+@@ -502,6 +502,11 @@ MP4Err MP4CreateAtom(u32 atomType, MP4AtomPtr *outAtom)
+     err = MP4CreateTrackEncryptionAtom((MP4TrackEncryptionAtomPtr *)&newAtom);
+     break;
+ 
++  case MP4ProtectionSystemSpecificHeaderAtomType:
++    err = MP4CreateProtectionSystemSpecificHeaderAtom(
++      (MP4ProtectionSystemSpecificHeaderAtomPtr *)&newAtom);
++    break;
++
+   case MP4SchemeInfoAtomType:
+     err = MP4CreateSchemeInfoAtom((MP4SchemeInfoAtomPtr *)&newAtom);
+     break;
+diff --git a/IsoLib/libisomediafile/src/MP4Atoms.h b/IsoLib/libisomediafile/src/MP4Atoms.h
+index b4a323a..06cf498 100644
+--- a/IsoLib/libisomediafile/src/MP4Atoms.h
++++ b/IsoLib/libisomediafile/src/MP4Atoms.h
+@@ -156,6 +156,7 @@ enum
+   MP4CompatibleSchemeTypeAtomType              = MP4_FOUR_CHAR_CODE('c', 's', 'c', 'h'),
+   MP4RestrictedSchemeInfoAtomType              = MP4_FOUR_CHAR_CODE('r', 'i', 'n', 'f'),
+   MP4TrackEncryptionAtomType                   = MP4_FOUR_CHAR_CODE('t', 'e', 'n', 'c'),
++  MP4ProtectionSystemSpecificHeaderAtomType    = MP4_FOUR_CHAR_CODE('p', 's', 's', 'h'),
+   MP4StereoVideoGroupAtomType                  = MP4_FOUR_CHAR_CODE('s', 't', 'e', 'r'),
+   MP4TrackTypeAtomType                         = MP4_FOUR_CHAR_CODE('t', 't', 'y', 'p'),
+   MP4RestrictedVideoSampleEntryAtomType        = MP4_FOUR_CHAR_CODE('r', 'e', 's', 'v'),
+@@ -1706,6 +1707,16 @@ typedef struct MP4TrackEncryptionAtom
+   u8 default_constant_IV[16];
+ } MP4TrackEncryptionAtom, *MP4TrackEncryptionAtomPtr;
+ 
++typedef struct MP4ProtectionSystemSpecificHeaderAtom
++{
++  MP4_FULL_ATOM
++  u8 SystemID[16];
++  u32 KID_count; /* version >= 1 only */
++  u8 *KIDs;      /* KID_count * 16 bytes */
++  u32 DataSize;
++  u8 *Data;
++} MP4ProtectionSystemSpecificHeaderAtom, *MP4ProtectionSystemSpecificHeaderAtomPtr;
++
+ typedef struct MP4RestrictedSchemeInfoAtom
+ {
+   MP4_BASE_ATOM
+@@ -2383,6 +2394,8 @@ MP4Err MP4CreateRestrictedSchemeInfoAtom(MP4RestrictedSchemeInfoAtomPtr *outAtom
+ MP4Err MP4CreateSchemeTypeAtom(MP4SchemeTypeAtomPtr *outAtom);
+ MP4Err MP4CreateCompatibleSchemeTypeAtom(MP4CompatibleSchemeTypeAtomPtr *outAtom);
+ MP4Err MP4CreateTrackEncryptionAtom(MP4TrackEncryptionAtomPtr *outAtom);
++MP4Err MP4CreateProtectionSystemSpecificHeaderAtom(
++  MP4ProtectionSystemSpecificHeaderAtomPtr *outAtom);
+ MP4Err MP4CreateRestrictedVideoSampleEntryAtom(MP4RestrictedVideoSampleEntryAtomPtr *outAtom);
+ MP4Err MP4CreateTrackTypeAtom(MP4TrackTypeAtomPtr *outAtom);
+ MP4Err MP4CreateStereoVideoAtom(MP4StereoVideoAtomPtr *outAtom);
