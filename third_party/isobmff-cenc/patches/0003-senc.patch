@@ -1,0 +1,94 @@
+diff --git a/IsoLib/libisomediafile/CMakeLists.txt b/IsoLib/libisomediafile/CMakeLists.txt
+index e69b980..8692a65 100644
+--- a/IsoLib/libisomediafile/CMakeLists.txt
++++ b/IsoLib/libisomediafile/CMakeLists.txt
+@@ -166,6 +166,7 @@ add_library(
+     src/SampleAuxiliaryInformationSizesAtom.c
+     src/SampleDependencyAtom.c
+     src/SampleDescriptionAtom.c
++    src/SampleEncryptionAtom.c
+     src/SampleGroupDescriptionAtom.c
+     src/SampleSizeAtom.c
+     src/SampleTableAtom.c
+diff --git a/IsoLib/libisomediafile/src/MP4Atoms.c b/IsoLib/libisomediafile/src/MP4Atoms.c
+index 952cee3..082f788 100644
+--- a/IsoLib/libisomediafile/src/MP4Atoms.c
++++ b/IsoLib/libisomediafile/src/MP4Atoms.c
+@@ -507,6 +507,10 @@ MP4Err MP4CreateAtom(u32 atomType, MP4AtomPtr *outAtom)
+       (MP4ProtectionSystemSpecificHeaderAtomPtr *)&newAtom);
+     break;
+ 
++  case MP4SampleEncryptionAtomType:
++    err = MP4CreateSampleEncryptionAtom((MP4SampleEncryptionAtomPtr *)&newAtom);
++    break;
++
+   case MP4SchemeInfoAtomType:
+     err = MP4CreateSchemeInfoAtom((MP4SchemeInfoAtomPtr *)&newAtom);
+     break;
+diff --git a/IsoLib/libisomediafile/src/MP4Atoms.h b/IsoLib/libisomediafile/src/MP4Atoms.h
+index 06cf498..33eff4c 100644
+--- a/IsoLib/libisomediafile/src/MP4Atoms.h
++++ b/IsoLib/libisomediafile/src/MP4Atoms.h
+@@ -157,6 +157,7 @@ enum
+   MP4RestrictedSchemeInfoAtomType              = MP4_FOUR_CHAR_CODE('r', 'i', 'n', 'f'),
+   MP4TrackEncryptionAtomType                   = MP4_FOUR_CHAR_CODE('t', 'e', 'n', 'c'),
+   MP4ProtectionSystemSpecificHeaderAtomType    = MP4_FOUR_CHAR_CODE('p', 's', 's', 'h'),
++  MP4SampleEncryptionAtomType                  = MP4_FOUR_CHAR_CODE('s', 'e', 'n', 'c'),
+   MP4StereoVideoGroupAtomType                  = MP4_FOUR_CHAR_CODE('s', 't', 'e', 'r'),
+   MP4TrackTypeAtomType                         = MP4_FOUR_CHAR_CODE('t', 't', 'y', 'p'),
+   MP4RestrictedVideoSampleEntryAtomType        = MP4_FOUR_CHAR_CODE('r', 'e', 's', 'v'),
+@@ -1717,6 +1718,46 @@ typedef struct MP4ProtectionSystemSpecificHeaderAtom
+   u8 *Data;
+ } MP4ProtectionSystemSpecificHeaderAtom, *MP4ProtectionSystemSpecificHeaderAtomPtr;
+ 
++typedef struct MP4SencSubsample
++{
++  u32 BytesOfClearData;     /* at most 0xFFFF */
++  u32 BytesOfProtectedData;
++  u32 key_index;            /* multi_subindex, version 1 only */
++} MP4SencSubsample;
++
++typedef struct MP4SencMultiIV
++{
++  u32 key_index; /* multi_subindex_IV, 1-based */
++  u8 IV[16];
++} MP4SencMultiIV;
++
++/* One CENC SAI entry; version 1 uses multi_IVs, versions 0 and 2 use IV. */
++typedef struct MP4SencSample
++{
++  u8 IV[16];
++  u32 multi_IV_count;
++  MP4SencMultiIV *multi_IVs;
++  u32 subsample_count;
++  MP4SencSubsample *subsamples;
++} MP4SencSample;
++
++typedef struct MP4SampleEncryptionAtom
++{
++  MP4_FULL_ATOM
++  u32 sample_count;         /* number of entries in 'samples' */
++  MP4SencSample *samples;   /* NULL until addSample() or decode() */
++  u32 Per_Sample_IV_Size;   /* 0, 8 or 16; not stored in the box */
++  u32 use_subsamples;       /* version 0 (flag 0x2) and 2; version 1 always has subsamples */
++  u8 *rawEntries;           /* undecoded payload after parsing, until decode() */
++  u32 rawSize;
++
++  /* Takes ownership of the arrays in 'sample'. */
++  MP4Err (*addSample)(struct MP4SampleEncryptionAtom *self, const MP4SencSample *sample);
++  /* 'senc' is not self-describing: parse first, then decode with tenc/scheme context.
++     useSubsamples only matters for version 2. */
++  MP4Err (*decode)(struct MP4SampleEncryptionAtom *self, u32 perSampleIVSize, u32 useSubsamples);
++} MP4SampleEncryptionAtom, *MP4SampleEncryptionAtomPtr;
++
+ typedef struct MP4RestrictedSchemeInfoAtom
+ {
+   MP4_BASE_ATOM
+@@ -2396,6 +2437,7 @@ MP4Err MP4CreateCompatibleSchemeTypeAtom(MP4CompatibleSchemeTypeAtomPtr *outAtom
+ MP4Err MP4CreateTrackEncryptionAtom(MP4TrackEncryptionAtomPtr *outAtom);
+ MP4Err MP4CreateProtectionSystemSpecificHeaderAtom(
+   MP4ProtectionSystemSpecificHeaderAtomPtr *outAtom);
++MP4Err MP4CreateSampleEncryptionAtom(MP4SampleEncryptionAtomPtr *outAtom);
+ MP4Err MP4CreateRestrictedVideoSampleEntryAtom(MP4RestrictedVideoSampleEntryAtomPtr *outAtom);
+ MP4Err MP4CreateTrackTypeAtom(MP4TrackTypeAtomPtr *outAtom);
+ MP4Err MP4CreateStereoVideoAtom(MP4StereoVideoAtomPtr *outAtom);
