@@ -392,3 +392,273 @@ TEST(CencAtomsPssh, ParseRejectsMalformed) {
   trailing.insert(trailing.end(), {0, 0, 0, 2, 1, 2, 3, 4});
   EXPECT_NE(try_parse(trailing), MP4NoErr);
 }
+
+namespace {
+
+using Bytes = std::vector<uint8_t>;
+
+void append(Bytes& b, std::initializer_list<uint8_t> v) {
+  b.insert(b.end(), v);
+}
+void append_fill(Bytes& b, uint8_t value, size_t n) {
+  b.insert(b.end(), n, value);
+}
+
+Bytes senc_header(uint32_t size, uint8_t version, uint8_t flags) {
+  return {0, 0, 0, static_cast<uint8_t>(size), 's', 'e', 'n', 'c', version, 0, 0, flags};
+}
+
+MP4SampleEncryptionAtomPtr new_senc(uint32_t version, uint32_t iv_size, uint32_t use_subsamples) {
+  MP4AtomPtr atom = nullptr;
+  EXPECT_EQ(MP4CreateAtom(MP4SampleEncryptionAtomType, &atom), MP4NoErr);
+  auto* senc = reinterpret_cast<MP4SampleEncryptionAtomPtr>(atom);
+  senc->version = version;
+  senc->Per_Sample_IV_Size = iv_size;
+  senc->use_subsamples = use_subsamples;
+  return senc;
+}
+
+struct SubSpec {
+  uint32_t key_index;
+  uint32_t clear;
+  uint32_t protected_bytes;
+};
+struct MultiIvSpec {
+  uint32_t key_index;
+  uint8_t fill;
+};
+
+MP4Err add_sample(MP4SampleEncryptionAtomPtr senc, uint8_t iv_fill,
+                  const std::vector<MultiIvSpec>& ivs, const std::vector<SubSpec>& subs) {
+  MP4SencSample sample = {};
+  std::fill(sample.IV, sample.IV + 16, iv_fill);
+  sample.multi_IV_count = static_cast<u32>(ivs.size());
+  if (!ivs.empty()) {
+    sample.multi_IVs = static_cast<MP4SencMultiIV*>(calloc(ivs.size(), sizeof(MP4SencMultiIV)));
+    for (size_t i = 0; i < ivs.size(); ++i) {
+      sample.multi_IVs[i].key_index = ivs[i].key_index;
+      std::fill(sample.multi_IVs[i].IV, sample.multi_IVs[i].IV + 16, ivs[i].fill);
+    }
+  }
+  sample.subsample_count = static_cast<u32>(subs.size());
+  if (!subs.empty()) {
+    sample.subsamples =
+      static_cast<MP4SencSubsample*>(calloc(subs.size(), sizeof(MP4SencSubsample)));
+    for (size_t i = 0; i < subs.size(); ++i) {
+      sample.subsamples[i] = {subs[i].clear, subs[i].protected_bytes, subs[i].key_index};
+    }
+  }
+  return senc->addSample(senc, &sample);
+}
+
+// Parses, re-serializes the undecoded payload, decodes, and re-serializes the decoded samples.
+void expect_roundtrip(const Bytes& bytes, uint32_t iv_size, uint32_t use_subsamples,
+                      uint32_t sample_count) {
+  MP4AtomPtr parsed = parse_atom(bytes);
+  ASSERT_NE(parsed, nullptr);
+  auto* senc = reinterpret_cast<MP4SampleEncryptionAtomPtr>(parsed);
+  EXPECT_EQ(senc->sample_count, sample_count);
+  senc->Per_Sample_IV_Size = iv_size;
+  EXPECT_EQ(serialize_atom(parsed), bytes);
+
+  ASSERT_EQ(senc->decode(senc, iv_size, use_subsamples), MP4NoErr);
+  EXPECT_NE(senc->samples == nullptr, sample_count > 0);
+  EXPECT_EQ(serialize_atom(parsed), bytes);
+  parsed->destroy(parsed);
+}
+
+}  // namespace
+
+TEST(CencAtomsSenc, Version0Subsamples) {
+  auto* senc = new_senc(0, 8, 1);
+  ASSERT_EQ(add_sample(senc, 0x11, {}, {{0, 5, 100}}), MP4NoErr);
+  ASSERT_EQ(add_sample(senc, 0x22, {}, {{0, 16, 0}, {0, 0, 0x2000}}), MP4NoErr);
+
+  Bytes expected = senc_header(54, 0, 0x02);
+  append(expected, {0, 0, 0, 2});
+  append_fill(expected, 0x11, 8);
+  append(expected, {0, 1, 0, 5, 0, 0, 0, 100});
+  append_fill(expected, 0x22, 8);
+  append(expected, {0, 2, 0, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0x20, 0});
+
+  EXPECT_EQ(serialize_atom(reinterpret_cast<MP4AtomPtr>(senc)), expected);
+  expect_roundtrip(expected, 8, 0, 2);
+  senc->destroy(reinterpret_cast<MP4AtomPtr>(senc));
+}
+
+TEST(CencAtomsSenc, Version0NoSubsamples) {
+  auto* senc = new_senc(0, 16, 0);
+  ASSERT_EQ(add_sample(senc, 0xC0, {}, {}), MP4NoErr);
+
+  Bytes expected = senc_header(32, 0, 0x00);
+  append(expected, {0, 0, 0, 1});
+  append_fill(expected, 0xC0, 16);
+
+  EXPECT_EQ(serialize_atom(reinterpret_cast<MP4AtomPtr>(senc)), expected);
+  expect_roundtrip(expected, 16, 0, 1);
+  senc->destroy(reinterpret_cast<MP4AtomPtr>(senc));
+}
+
+TEST(CencAtomsSenc, Version0ConstantIvSubsamples) {
+  auto* senc = new_senc(0, 0, 1);
+  ASSERT_EQ(add_sample(senc, 0, {}, {{0, 3, 0xFA0}}), MP4NoErr);
+  ASSERT_EQ(add_sample(senc, 0, {}, {{0, 10, 0x10}}), MP4NoErr);
+
+  Bytes expected = senc_header(32, 0, 0x02);
+  append(expected, {0, 0, 0, 2});
+  append(expected, {0, 1, 0, 3, 0, 0, 0x0F, 0xA0});
+  append(expected, {0, 1, 0, 10, 0, 0, 0, 0x10});
+
+  EXPECT_EQ(serialize_atom(reinterpret_cast<MP4AtomPtr>(senc)), expected);
+  expect_roundtrip(expected, 0, 0, 2);
+  senc->destroy(reinterpret_cast<MP4AtomPtr>(senc));
+}
+
+TEST(CencAtomsSenc, Version1MultiKey) {
+  auto* senc = new_senc(1, 8, 0);
+  ASSERT_EQ(add_sample(senc, 0, {{1, 0xA1}, {3, 0xB3}}, {{1, 10, 160}, {3, 4, 32}, {2, 0, 48}}),
+            MP4NoErr);
+  ASSERT_EQ(add_sample(senc, 0, {}, {{2, 16, 64}}), MP4NoErr);
+
+  Bytes expected = senc_header(80, 1, 0x00);
+  append(expected, {0, 0, 0, 2});
+  append(expected, {0, 2, 0, 1});
+  append_fill(expected, 0xA1, 8);
+  append(expected, {0, 3});
+  append_fill(expected, 0xB3, 8);
+  append(expected, {0, 0, 0, 3});
+  append(expected, {0, 1, 0, 10, 0, 0, 0, 160});
+  append(expected, {0, 3, 0, 4, 0, 0, 0, 32});
+  append(expected, {0, 2, 0, 0, 0, 0, 0, 48});
+  append(expected, {0, 0, 0, 0, 0, 1});
+  append(expected, {0, 2, 0, 16, 0, 0, 0, 64});
+
+  EXPECT_EQ(serialize_atom(reinterpret_cast<MP4AtomPtr>(senc)), expected);
+  expect_roundtrip(expected, 8, 0, 2);
+  senc->destroy(reinterpret_cast<MP4AtomPtr>(senc));
+}
+
+TEST(CencAtomsSenc, Version2) {
+  auto* with_sub = new_senc(2, 8, 1);
+  ASSERT_EQ(add_sample(with_sub, 0x33, {}, {{0, 7, 0x100}}), MP4NoErr);
+  Bytes expected = senc_header(32, 2, 0x00);
+  append(expected, {0, 0, 0, 1});
+  append_fill(expected, 0x33, 8);
+  append(expected, {0, 1, 0, 7, 0, 0, 1, 0});
+  EXPECT_EQ(serialize_atom(reinterpret_cast<MP4AtomPtr>(with_sub)), expected);
+  expect_roundtrip(expected, 8, 1, 1);
+  with_sub->destroy(reinterpret_cast<MP4AtomPtr>(with_sub));
+
+  auto* no_sub = new_senc(2, 16, 0);
+  ASSERT_EQ(add_sample(no_sub, 0x44, {}, {}), MP4NoErr);
+  expected = senc_header(32, 2, 0x00);
+  append(expected, {0, 0, 0, 1});
+  append_fill(expected, 0x44, 16);
+  EXPECT_EQ(serialize_atom(reinterpret_cast<MP4AtomPtr>(no_sub)), expected);
+  expect_roundtrip(expected, 16, 0, 1);
+  no_sub->destroy(reinterpret_cast<MP4AtomPtr>(no_sub));
+}
+
+TEST(CencAtomsSenc, SerializeRejectsInvalidEntries) {
+  struct Case {
+    const char* name;
+    uint32_t version, iv_size, use_subsamples;
+    std::vector<MultiIvSpec> ivs;
+    std::vector<SubSpec> subs;
+  };
+  const std::vector<Case> cases = {
+    {"clear bytes over 16 bits", 0, 8, 1, {}, {{0, 0x10000, 1}}},
+    {"zero-length subsample", 0, 8, 1, {}, {{0, 0, 0}}},
+    {"subsamples without flag", 0, 8, 0, {}, {{0, 1, 1}}},
+    {"multi IV with constant-IV size", 1, 0, 0, {{1, 0xA1}}, {{1, 1, 1}}},
+    {"duplicate multi_subindex_IV", 1, 8, 0, {{1, 0xA1}, {1, 0xA2}}, {{1, 1, 1}}},
+    {"multi_subindex_IV of zero", 1, 8, 0, {{0, 0xA1}}, {{1, 1, 1}}},
+    {"multi IV in version 0", 0, 8, 1, {{1, 0xA1}}, {{0, 1, 1}}},
+    {"version 3", 3, 8, 1, {}, {{0, 1, 1}}},
+  };
+  for (const auto& c : cases) {
+    SCOPED_TRACE(c.name);
+    auto* senc = new_senc(c.version, c.iv_size, c.use_subsamples);
+    ASSERT_EQ(add_sample(senc, 0x11, c.ivs, c.subs), MP4NoErr);
+    MP4AtomPtr a = reinterpret_cast<MP4AtomPtr>(senc);
+    ASSERT_EQ(a->calculateSize(a), MP4NoErr);
+    Bytes buf(a->size);
+    EXPECT_NE(a->serialize(a, reinterpret_cast<char*>(buf.data())), MP4NoErr);
+    a->destroy(a);
+  }
+}
+
+TEST(CencAtomsSenc, ParseRejectsBadHeader) {
+  Bytes v3 = senc_header(16, 3, 0);
+  append(v3, {0, 0, 0, 0});
+  EXPECT_NE(try_parse(v3), MP4NoErr);
+
+  Bytes override_flag = senc_header(16, 0, 0x01);
+  append(override_flag, {0, 0, 0, 0});
+  EXPECT_NE(try_parse(override_flag), MP4NoErr);
+
+  Bytes subsample_flag_v1 = senc_header(16, 1, 0x02);
+  append(subsample_flag_v1, {0, 0, 0, 0});
+  EXPECT_NE(try_parse(subsample_flag_v1), MP4NoErr);
+}
+
+TEST(CencAtomsSenc, DecodeRejectsMalformedPayload) {
+  auto decode_fails = [](const Bytes& bytes, uint32_t iv_size, uint32_t use_subsamples) {
+    MP4AtomPtr parsed = parse_atom(bytes);
+    EXPECT_NE(parsed, nullptr);
+    auto* senc = reinterpret_cast<MP4SampleEncryptionAtomPtr>(parsed);
+    const MP4Err err = senc->decode(senc, iv_size, use_subsamples);
+    EXPECT_EQ(senc->samples, nullptr);
+    parsed->destroy(parsed);
+    return err != MP4NoErr;
+  };
+
+  // sample_count exceeds the payload.
+  Bytes too_many = senc_header(12 + 4 + 8, 0, 0x00);
+  append(too_many, {0, 0, 0, 5});
+  append_fill(too_many, 0x11, 8);
+  EXPECT_TRUE(decode_fails(too_many, 8, 0));
+
+  // Subsample list runs past the end.
+  Bytes truncated = senc_header(12 + 4 + 8 + 2 + 6, 0, 0x02);
+  append(truncated, {0, 0, 0, 1});
+  append_fill(truncated, 0x11, 8);
+  append(truncated, {0, 2, 0, 5, 0, 0, 0, 100});
+  EXPECT_TRUE(decode_fails(truncated, 8, 0));
+
+  // Trailing bytes after the last sample.
+  Bytes trailing = senc_header(12 + 4 + 8 + 1, 0, 0x00);
+  append(trailing, {0, 0, 0, 1});
+  append_fill(trailing, 0x11, 8);
+  append(trailing, {0xFF});
+  EXPECT_TRUE(decode_fails(trailing, 8, 0));
+
+  // Entries that would be empty cannot be counted.
+  Bytes empty_entries = senc_header(16, 0, 0x00);
+  append(empty_entries, {0, 0, 0, 3});
+  EXPECT_TRUE(decode_fails(empty_entries, 0, 0));
+
+  // Decoded subsample that is all zero.
+  Bytes zero_sub = senc_header(12 + 4 + 8 + 2 + 6, 0, 0x02);
+  append(zero_sub, {0, 0, 0, 1});
+  append_fill(zero_sub, 0x11, 8);
+  append(zero_sub, {0, 1, 0, 0, 0, 0, 0, 0});
+  EXPECT_TRUE(decode_fails(zero_sub, 8, 0));
+
+  // Invalid IV size.
+  Bytes ok = senc_header(12 + 4 + 8, 0, 0x00);
+  append(ok, {0, 0, 0, 1});
+  append_fill(ok, 0x11, 8);
+  EXPECT_TRUE(decode_fails(ok, 4, 0));
+}
+
+TEST(CencAtomsSenc, DecodeTwiceFails) {
+  Bytes bytes = senc_header(12 + 4 + 8, 0, 0x00);
+  append(bytes, {0, 0, 0, 1});
+  append_fill(bytes, 0x11, 8);
+  MP4AtomPtr parsed = parse_atom(bytes);
+  auto* senc = reinterpret_cast<MP4SampleEncryptionAtomPtr>(parsed);
+  ASSERT_EQ(senc->decode(senc, 8, 0), MP4NoErr);
+  EXPECT_NE(senc->decode(senc, 8, 0), MP4NoErr);
+  parsed->destroy(parsed);
+}
