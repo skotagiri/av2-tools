@@ -9,6 +9,8 @@ add_executable(av2_mux
   colr_info.cpp
   mux_log.cpp
   ref_frame_buffer.cpp
+        protection.cpp
+        protection.h
 )
 
 target_include_directories(av2_mux
