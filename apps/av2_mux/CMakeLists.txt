@@ -14,7 +14,7 @@ add_executable(av2_mux
 )
 
 if(BUILD_ENCRYPTION_TOOLS)
-  target_sources(av2_mux PRIVATE mp4_protection.cpp)
+  target_sources(av2_mux PRIVATE mp4_protection.cpp subsample_mapper.cpp)
   target_compile_definitions(av2_mux PRIVATE AV2_ENCRYPTION=1)
 endif()
 
