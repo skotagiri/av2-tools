@@ -1119,3 +1119,205 @@ TEST(CencAtomsSeig, RoundTripThroughSampleGroupDescription) {
   }
   MP4DisposeMovie(movie);
 }
+
+namespace {
+
+MP4SampleAuxiliaryInformationOffsetsAtomPtr new_saio() {
+  MP4AtomPtr atom = nullptr;
+  EXPECT_EQ(MP4CreateAtom(MP4SampleAuxiliaryInformationOffsetsAtomType, &atom), MP4NoErr);
+  return reinterpret_cast<MP4SampleAuxiliaryInformationOffsetsAtomPtr>(atom);
+}
+
+void set_offsets(MP4SampleAuxiliaryInformationOffsetsAtomPtr saio,
+                 const std::vector<uint64_t>& offsets) {
+  saio->entry_count = static_cast<u32>(offsets.size());
+  saio->offsets = static_cast<u64*>(malloc(offsets.size() * sizeof(u64)));
+  std::copy(offsets.begin(), offsets.end(), saio->offsets);
+}
+
+Bytes saio_header(uint32_t size, uint8_t version, uint8_t flags = 0) {
+  return {0, 0, 0, static_cast<uint8_t>(size), 's', 'a', 'i', 'o', version, 0, 0, flags};
+}
+
+}  // namespace
+
+TEST(CencAtomsSaio, Version0Offsets) {
+  auto* saio = new_saio();
+  set_offsets(saio, {100, 200});
+
+  Bytes expected = saio_header(24, 0);
+  append(expected, {0, 0, 0, 2, 0, 0, 0, 100, 0, 0, 0, 200});
+  EXPECT_EQ(serialize_atom(reinterpret_cast<MP4AtomPtr>(saio)), expected);
+  saio->destroy(reinterpret_cast<MP4AtomPtr>(saio));
+}
+
+TEST(CencAtomsSaio, Version1WhenOffsetExceeds32Bits) {
+  auto* saio = new_saio();
+  set_offsets(saio, {100, 0x100000000ULL});
+
+  Bytes expected = saio_header(32, 1);
+  append(expected, {0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 1, 0, 0, 0, 0});
+  EXPECT_EQ(serialize_atom(reinterpret_cast<MP4AtomPtr>(saio)), expected);
+  saio->destroy(reinterpret_cast<MP4AtomPtr>(saio));
+}
+
+TEST(CencAtomsSaio, VersionBoundaryAndAdditionalOffset) {
+  const struct {
+    uint64_t offset;
+    uint64_t additional;
+    uint8_t version;
+  } cases[] = {
+    {0xFFFFFFFFULL, 0, 0},
+    {0x100000000ULL, 0, 1},
+    {0xFFFFFFFFULL, 1, 1},
+    {10, 5, 0},
+  };
+  for (const auto& c : cases) {
+    SCOPED_TRACE(c.offset);
+    auto* saio = new_saio();
+    set_offsets(saio, {c.offset});
+    saio->additionalOffset = c.additional;
+    const Bytes bytes = serialize_atom(reinterpret_cast<MP4AtomPtr>(saio));
+    EXPECT_EQ(bytes[8], c.version);
+    const uint64_t total = c.offset + c.additional;
+    if (c.version == 0) {
+      EXPECT_EQ(bytes.size(), 20u);
+      EXPECT_EQ(bytes[19], total & 0xFF);
+    } else {
+      ASSERT_EQ(bytes.size(), 24u);
+      EXPECT_EQ(bytes[19], (total >> 32) & 0xFF);
+      EXPECT_EQ(bytes[23], total & 0xFF);
+    }
+    saio->destroy(reinterpret_cast<MP4AtomPtr>(saio));
+  }
+}
+
+TEST(CencAtomsSaio, AuxInfoTypeFields) {
+  auto* saio = new_saio();
+  saio->flags = 1;
+  saio->aux_info_type = MP4_FOUR_CHAR_CODE('c', 'b', 'c', 's');
+  saio->aux_info_type_parameter = 1;
+  set_offsets(saio, {7});
+
+  Bytes expected = saio_header(28, 0, 1);
+  append(expected, {'c', 'b', 'c', 's', 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 7});
+  const Bytes bytes = serialize_atom(reinterpret_cast<MP4AtomPtr>(saio));
+  EXPECT_EQ(bytes, expected);
+
+  auto* out = reinterpret_cast<MP4SampleAuxiliaryInformationOffsetsAtomPtr>(parse_atom(bytes));
+  ASSERT_NE(out, nullptr);
+  EXPECT_EQ(out->aux_info_type, saio->aux_info_type);
+  EXPECT_EQ(out->aux_info_type_parameter, 1u);
+  ASSERT_EQ(out->entry_count, 1u);
+  EXPECT_EQ(out->offsets[0], 7u);
+  saio->destroy(reinterpret_cast<MP4AtomPtr>(saio));
+  out->destroy(reinterpret_cast<MP4AtomPtr>(out));
+}
+
+TEST(CencAtomsSaio, ParseRoundTripKeepsVersion) {
+  // Version 1 with offsets that would fit version 0 stays version 1.
+  Bytes v1_small = saio_header(24, 1);
+  append(v1_small, {0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0});
+  MP4AtomPtr parsed = parse_atom(v1_small);
+  ASSERT_NE(parsed, nullptr);
+  auto* saio = reinterpret_cast<MP4SampleAuxiliaryInformationOffsetsAtomPtr>(parsed);
+  ASSERT_EQ(saio->entry_count, 1u);
+  EXPECT_EQ(saio->offsets[0], 0x100u);
+  EXPECT_EQ(serialize_atom(parsed), v1_small);
+  parsed->destroy(parsed);
+
+  Bytes v1_wide = saio_header(24, 1);
+  append(v1_wide, {0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3});
+  parsed = parse_atom(v1_wide);
+  ASSERT_NE(parsed, nullptr);
+  saio = reinterpret_cast<MP4SampleAuxiliaryInformationOffsetsAtomPtr>(parsed);
+  EXPECT_EQ(saio->offsets[0], 0x200000003ULL);
+  EXPECT_EQ(serialize_atom(parsed), v1_wide);
+  parsed->destroy(parsed);
+}
+
+TEST(CencAtomsSaio, AddOffsetsAccumulatesSizes) {
+  auto* saio = new_saio();
+  saio->totalOffset = 1000;
+  MP4Handle h = nullptr;
+  ASSERT_EQ(MP4NewHandle(3 * sizeof(u32), &h), MP4NoErr);
+  const uint32_t sizes[3] = {10, 20, 30};
+  memcpy(*h, sizes, sizeof(sizes));
+  ASSERT_EQ(saio->addOffsets(reinterpret_cast<MP4AtomPtr>(saio), 3, h), MP4NoErr);
+  MP4DisposeHandle(h);
+
+  ASSERT_EQ(saio->entry_count, 3u);
+  EXPECT_EQ(saio->offsets[0], 1000u);
+  EXPECT_EQ(saio->offsets[1], 1010u);
+  EXPECT_EQ(saio->offsets[2], 1030u);
+  EXPECT_EQ(saio->totalOffset, 1060u);
+  saio->destroy(reinterpret_cast<MP4AtomPtr>(saio));
+}
+
+TEST(CencAtomsSaio, MergeOffsetsAppliesBase) {
+  auto* a = new_saio();
+  set_offsets(a, {5});
+  auto* b = new_saio();
+  set_offsets(b, {10, 20});
+  b->totalOffset = 99;
+  ASSERT_EQ(a->mergeOffsets(reinterpret_cast<MP4AtomPtr>(a), reinterpret_cast<MP4AtomPtr>(b), 1000),
+            MP4NoErr);
+  ASSERT_EQ(a->entry_count, 3u);
+  EXPECT_EQ(a->offsets[1], 1010u);
+  EXPECT_EQ(a->offsets[2], 1020u);
+  EXPECT_EQ(a->totalOffset, 99u);
+  a->destroy(reinterpret_cast<MP4AtomPtr>(a));
+  b->destroy(reinterpret_cast<MP4AtomPtr>(b));
+}
+
+TEST(CencAtomsSaio, MdatMovedStaysInBounds) {
+  auto* empty = new_saio();
+  EXPECT_EQ(empty->mdatMoved(reinterpret_cast<MP4AtomPtr>(empty), 0, 100, 8), MP4NoErr);
+  empty->destroy(reinterpret_cast<MP4AtomPtr>(empty));
+
+  // The slot just past the last entry holds an in-range value that must stay untouched.
+  auto* saio = new_saio();
+  set_offsets(saio, {10, 500, 20});
+  saio->offsets = static_cast<u64*>(realloc(saio->offsets, 4 * sizeof(u64)));
+  saio->offsets[3] = 50;
+  EXPECT_EQ(saio->mdatMoved(reinterpret_cast<MP4AtomPtr>(saio), 0, 100, 8), MP4NoErr);
+  EXPECT_EQ(saio->offsets[0], 18u);
+  EXPECT_EQ(saio->offsets[1], 500u);
+  EXPECT_EQ(saio->offsets[2], 28u);
+  EXPECT_EQ(saio->offsets[3], 50u);
+  saio->destroy(reinterpret_cast<MP4AtomPtr>(saio));
+}
+
+TEST(CencAtomsSaio, SerializeRejectsMissingOffsets) {
+  auto* saio = new_saio();
+  saio->entry_count = 3;
+  MP4AtomPtr a = reinterpret_cast<MP4AtomPtr>(saio);
+  ASSERT_EQ(a->calculateSize(a), MP4NoErr);
+  Bytes buf(a->size);
+  EXPECT_NE(a->serialize(a, reinterpret_cast<char*>(buf.data())), MP4NoErr);
+  a->destroy(a);
+}
+
+TEST(CencAtomsSaio, ParseRejectsMalformed) {
+  Bytes v2 = saio_header(16, 2);
+  append(v2, {0, 0, 0, 0});
+  EXPECT_NE(try_parse(v2), MP4NoErr);
+
+  // entry_count larger than the offsets present, for both versions.
+  Bytes v0_short = saio_header(20, 0);
+  append(v0_short, {0, 0, 0, 5, 0, 0, 0, 1});
+  EXPECT_NE(try_parse(v0_short), MP4NoErr);
+  Bytes v1_short = saio_header(20, 1);
+  append(v1_short, {0, 0, 0, 1, 0, 0, 0, 1});
+  EXPECT_NE(try_parse(v1_short), MP4NoErr);
+
+  // Huge entry_count must fail before allocating.
+  Bytes huge = saio_header(16, 1);
+  append(huge, {0xFF, 0xFF, 0xFF, 0xFF});
+  EXPECT_NE(try_parse(huge), MP4NoErr);
+
+  // Bytes left over after the offsets.
+  Bytes trailing = saio_header(24, 0);
+  append(trailing, {0, 0, 0, 1, 0, 0, 0, 7, 9, 9, 9, 9});
+  EXPECT_NE(try_parse(trailing), MP4NoErr);
+}
