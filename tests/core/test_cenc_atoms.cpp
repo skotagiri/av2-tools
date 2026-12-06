@@ -16,6 +16,7 @@
 
 // MP4LinkedList.h has no extern "C" guards.
 extern "C" {
+#include "ISOMovies.h"
 #include "MP4Atoms.h"
 }
 
@@ -888,4 +889,233 @@ TEST(CencAtomsSaiz, ParseRejectsMalformed) {
   Bytes trailing = saiz_header(20, 0);
   append(trailing, {0, 0, 0, 0, 1, 7, 9, 9});
   EXPECT_NE(try_parse(trailing), MP4NoErr);
+}
+
+namespace {
+
+ISOCencKeyEntry make_key(uint8_t kid_fill, uint32_t iv_size, uint32_t constant_iv_size,
+                         uint8_t constant_iv_fill) {
+  ISOCencKeyEntry key = {};
+  key.Per_Sample_IV_Size = iv_size;
+  std::fill(key.KID, key.KID + 16, kid_fill);
+  key.constant_IV_size = constant_iv_size;
+  std::fill(key.constant_IV, key.constant_IV + 16, constant_iv_fill);
+  return key;
+}
+
+Bytes serialize_seig(const ISOCencGroupEntry& entry) {
+  MP4Handle h = nullptr;
+  EXPECT_EQ(MP4NewHandle(0, &h), MP4NoErr);
+  EXPECT_EQ(ISOSerializeCencGroupEntry(&entry, h), MP4NoErr);
+  u32 size = 0;
+  EXPECT_EQ(MP4GetHandleSize(h, &size), MP4NoErr);
+  Bytes out(reinterpret_cast<uint8_t*>(*h), reinterpret_cast<uint8_t*>(*h) + size);
+  MP4DisposeHandle(h);
+  return out;
+}
+
+MP4Err parse_seig(const Bytes& bytes, ISOCencGroupEntry* out) {
+  MP4Handle h = nullptr;
+  EXPECT_EQ(MP4NewHandle(static_cast<u32>(bytes.size()), &h), MP4NoErr);
+  if (!bytes.empty())
+    std::copy(bytes.begin(), bytes.end(), reinterpret_cast<uint8_t*>(*h));
+  MP4Err err = ISOParseCencGroupEntry(h, out);
+  MP4DisposeHandle(h);
+  return err;
+}
+
+}  // namespace
+
+TEST(CencAtomsSeig, SingleKeyConstantIv) {
+  ISOCencKeyEntry key = make_key(0x01, 0, 16, 0xA0);
+  ISOCencGroupEntry entry = {0, 1, 9, 1, 1, &key};
+
+  Bytes expected = {0x00, 0x19, 0x01, 0x00};
+  append_fill(expected, 0x01, 16);
+  append(expected, {16});
+  append_fill(expected, 0xA0, 16);
+  EXPECT_EQ(serialize_seig(entry), expected);
+
+  ISOCencGroupEntry out;
+  ASSERT_EQ(parse_seig(expected, &out), MP4NoErr);
+  EXPECT_EQ(out.multi_key_flag, 0u);
+  EXPECT_EQ(out.crypt_byte_block, 1u);
+  EXPECT_EQ(out.skip_byte_block, 9u);
+  EXPECT_EQ(out.isProtected, 1u);
+  ASSERT_EQ(out.key_count, 1u);
+  EXPECT_EQ(out.keys[0].constant_IV_size, 16u);
+  EXPECT_EQ(out.keys[0].KID[15], 0x01);
+  EXPECT_EQ(out.keys[0].constant_IV[0], 0xA0);
+  ISOFreeCencGroupEntry(&out);
+}
+
+TEST(CencAtomsSeig, SingleKeyPerSampleIvHasNoConstantIv) {
+  ISOCencKeyEntry key = make_key(0x02, 8, 0, 0);
+  ISOCencGroupEntry entry = {0, 0, 0, 1, 1, &key};
+
+  Bytes expected = {0x00, 0x00, 0x01, 0x08};
+  append_fill(expected, 0x02, 16);
+  EXPECT_EQ(serialize_seig(entry), expected);
+}
+
+TEST(CencAtomsSeig, UnprotectedEntryKeepsConstantIvSize) {
+  ISOCencKeyEntry key = make_key(0x00, 0, 0, 0);
+  ISOCencGroupEntry entry = {0, 0, 0, 0, 1, &key};
+
+  Bytes expected = {0x00, 0x00, 0x00, 0x00};
+  append_fill(expected, 0x00, 16);
+  append(expected, {0});
+  EXPECT_EQ(serialize_seig(entry), expected);
+
+  ISOCencGroupEntry out;
+  ASSERT_EQ(parse_seig(expected, &out), MP4NoErr);
+  EXPECT_EQ(out.isProtected, 0u);
+  EXPECT_EQ(out.keys[0].constant_IV_size, 0u);
+  ISOFreeCencGroupEntry(&out);
+}
+
+TEST(CencAtomsSeig, MultiKeyMixedIv) {
+  ISOCencKeyEntry keys[3] = {make_key(0x11, 0, 16, 0xA1), make_key(0x22, 0, 16, 0xA2),
+                             make_key(0x33, 16, 0, 0)};
+  ISOCencGroupEntry entry = {1, 1, 9, 1, 3, keys};
+
+  Bytes expected = {0x80, 0x19, 0x01, 0x00, 0x03};
+  for (int k = 0; k < 2; ++k) {
+    append(expected, {0});
+    append_fill(expected, static_cast<uint8_t>(0x11 * (k + 1)), 16);
+    append(expected, {16});
+    append_fill(expected, static_cast<uint8_t>(0xA1 + k), 16);
+  }
+  append(expected, {16});
+  append_fill(expected, 0x33, 16);
+  EXPECT_EQ(expected.size(), 5u + 34u + 34u + 17u);
+  EXPECT_EQ(serialize_seig(entry), expected);
+
+  ISOCencGroupEntry out;
+  ASSERT_EQ(parse_seig(expected, &out), MP4NoErr);
+  EXPECT_EQ(out.multi_key_flag, 1u);
+  ASSERT_EQ(out.key_count, 3u);
+  EXPECT_EQ(out.keys[1].constant_IV[0], 0xA2);
+  EXPECT_EQ(out.keys[2].Per_Sample_IV_Size, 16u);
+  EXPECT_EQ(out.keys[2].constant_IV_size, 0u);
+  ISOFreeCencGroupEntry(&out);
+}
+
+TEST(CencAtomsSeig, ParseIgnoresTrailingBytes) {
+  ISOCencKeyEntry key = make_key(0x01, 8, 0, 0);
+  ISOCencGroupEntry entry = {0, 1, 9, 1, 1, &key};
+  Bytes bytes = serialize_seig(entry);
+  append(bytes, {0xDE, 0xAD});
+
+  ISOCencGroupEntry out;
+  ASSERT_EQ(parse_seig(bytes, &out), MP4NoErr);
+  EXPECT_EQ(out.key_count, 1u);
+  ISOFreeCencGroupEntry(&out);
+}
+
+TEST(CencAtomsSeig, SerializeRejectsInvalidEntries) {
+  ISOCencKeyEntry good = make_key(0x01, 8, 0, 0);
+  ISOCencKeyEntry bad_iv = make_key(0x01, 4, 0, 0);
+  ISOCencKeyEntry big_constant = make_key(0x01, 0, 17, 0);
+  ISOCencKeyEntry constant_with_iv = make_key(0x01, 8, 4, 0);
+  ISOCencKeyEntry two[2] = {good, good};
+
+  struct Case {
+    const char* name;
+    ISOCencGroupEntry entry;
+  };
+  const Case cases[] = {
+    {"single key with key_count 2", {0, 0, 0, 1, 2, two}},
+    {"single key with key_count 0", {0, 0, 0, 1, 0, nullptr}},
+    {"multi_key_flag 2", {2, 0, 0, 1, 1, &good}},
+    {"missing keys", {1, 0, 0, 1, 1, nullptr}},
+    {"crypt_byte_block 16", {0, 16, 0, 1, 1, &good}},
+    {"skip_byte_block 16", {0, 0, 16, 1, 1, &good}},
+    {"isProtected 2", {0, 0, 0, 2, 1, &good}},
+    {"IV size 4", {0, 0, 0, 1, 1, &bad_iv}},
+    {"constant IV size 17", {0, 0, 0, 1, 1, &big_constant}},
+    {"constant IV with per-sample IV", {0, 0, 0, 1, 1, &constant_with_iv}},
+  };
+  for (const auto& c : cases) {
+    SCOPED_TRACE(c.name);
+    MP4Handle h = nullptr;
+    ASSERT_EQ(MP4NewHandle(0, &h), MP4NoErr);
+    EXPECT_NE(ISOSerializeCencGroupEntry(&c.entry, h), MP4NoErr);
+    MP4DisposeHandle(h);
+  }
+}
+
+TEST(CencAtomsSeig, ParseRejectsMalformed) {
+  ISOCencGroupEntry out;
+  EXPECT_NE(parse_seig({}, &out), MP4NoErr);
+  EXPECT_NE(parse_seig({0x00, 0x19}, &out), MP4NoErr);
+
+  // Multi-key with a key_count that the payload cannot hold.
+  Bytes big_count = {0x80, 0x19, 0x01, 0xFF, 0xFF};
+  append_fill(big_count, 0x01, 17);
+  EXPECT_NE(parse_seig(big_count, &out), MP4NoErr);
+
+  // Truncated constant IV.
+  Bytes truncated = {0x00, 0x19, 0x01, 0x00};
+  append_fill(truncated, 0x01, 16);
+  append(truncated, {16});
+  append_fill(truncated, 0xA0, 8);
+  EXPECT_NE(parse_seig(truncated, &out), MP4NoErr);
+
+  // IV size 4.
+  Bytes bad_iv = {0x00, 0x19, 0x01, 0x04};
+  append_fill(bad_iv, 0x01, 16);
+  EXPECT_NE(parse_seig(bad_iv, &out), MP4NoErr);
+
+  // Constant IV size 17.
+  Bytes big_constant = {0x00, 0x19, 0x01, 0x00};
+  append_fill(big_constant, 0x01, 16);
+  append(big_constant, {17});
+  append_fill(big_constant, 0xA0, 17);
+  EXPECT_NE(parse_seig(big_constant, &out), MP4NoErr);
+
+  // isProtected 2.
+  Bytes bad_protected = {0x00, 0x19, 0x02, 0x08};
+  append_fill(bad_protected, 0x01, 16);
+  EXPECT_NE(parse_seig(bad_protected, &out), MP4NoErr);
+}
+
+TEST(CencAtomsSeig, RoundTripThroughSampleGroupDescription) {
+  MP4Movie movie = nullptr;
+  ASSERT_EQ(MP4NewMovie(&movie, 1, 0xff, 0xff, 0xff, 0xff, 0xff), MP4NoErr);
+  MP4Track track = nullptr;
+  ASSERT_EQ(MP4NewMovieTrack(movie, MP4NewTrackIsVisual, &track), MP4NoErr);
+  MP4Media media = nullptr;
+  ASSERT_EQ(MP4NewTrackMedia(track, &media, MP4VisualHandlerType, 30000, nullptr), MP4NoErr);
+
+  const u32 seig = MP4_FOUR_CHAR_CODE('s', 'e', 'i', 'g');
+  ISOCencKeyEntry single_key = make_key(0x01, 0, 16, 0xA0);
+  ISOCencKeyEntry multi_keys[2] = {make_key(0x11, 0, 16, 0xA1), make_key(0x22, 16, 0, 0)};
+  const ISOCencGroupEntry entries[2] = {{0, 1, 9, 1, 1, &single_key}, {1, 1, 9, 1, 2, multi_keys}};
+
+  for (u32 i = 0; i < 2; ++i) {
+    MP4Handle h = nullptr;
+    ASSERT_EQ(MP4NewHandle(0, &h), MP4NoErr);
+    ASSERT_EQ(ISOSerializeCencGroupEntry(&entries[i], h), MP4NoErr);
+    u32 index = 0;
+    ASSERT_EQ(ISOAddGroupDescription(media, seig, h, &index), MP4NoErr);
+    EXPECT_EQ(index, i + 1);
+    MP4DisposeHandle(h);
+  }
+
+  u32 count = 0;
+  ASSERT_EQ(ISOGetGroupDescriptionEntryCount(media, seig, &count), MP4NoErr);
+  ASSERT_EQ(count, 2u);
+
+  for (u32 i = 0; i < 2; ++i) {
+    MP4Handle h = nullptr;
+    ASSERT_EQ(MP4NewHandle(0, &h), MP4NoErr);
+    ASSERT_EQ(ISOGetGroupDescription(media, seig, i + 1, h), MP4NoErr);
+    u32 size = 0;
+    ASSERT_EQ(MP4GetHandleSize(h, &size), MP4NoErr);
+    const Bytes stored(reinterpret_cast<uint8_t*>(*h), reinterpret_cast<uint8_t*>(*h) + size);
+    EXPECT_EQ(stored, serialize_seig(entries[i]));
+    MP4DisposeHandle(h);
+  }
+  MP4DisposeMovie(movie);
 }
