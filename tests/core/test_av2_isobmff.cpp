@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -33,6 +34,7 @@
 #include "colr_info.h"
 #include "frame_header_helpers.h"
 #include "mux_strategy.h"
+#include "protection.h"
 
 namespace av2_obu {
 namespace {
@@ -1255,6 +1257,207 @@ TEST(AV2ISOBMFFTest, NonMonotonicHierarchicalStructureTwoExtendedLayers) {
   ASSERT_NO_FATAL_FAILURE(check_non_monotonic_stream(
       make_non_monotonic_stream(kPyramidDecodeOrder, 2, 2, false), "nonmono_pyramid_2xlayers"));
 }
+
+
+#ifdef AV2_ENCRYPTION
+
+// ============================================================================
+// Keyspec-driven protection of sample entries
+// ============================================================================
+
+constexpr const char* kConstIvKid = "00000000000000000000000000000201";
+constexpr const char* kConstIvKeyspec = R"({
+  "scheme": "cbcs", "pattern": {"crypt": 1, "skip": 9},
+  "keys": [{"kid": "00000000000000000000000000000201",
+            "cek": "00000000000000000000000000000300",
+            "constant_iv": "000102030405060708090a0b0c0d0e0f"}],
+  "layer_key_association": [{"protected": true, "kid": "00000000000000000000000000000201"}]
+})";
+
+std::optional<ProtectionStrategy> keyspec_from_json(const std::string& json,
+                                                    const std::string& name) {
+  const std::string path = name + ".json";
+  write_bytes_to_file(path, std::vector<uint8_t>(json.begin(), json.end()));
+  auto ks = load_keyspec(path);
+  std::remove(path.c_str());
+  return ks;
+}
+
+// Muxes `stream` with `keyspec`; returns the MP4 bytes, or empty if packaging failed.
+std::vector<uint8_t> mux_with_keyspec(const std::vector<uint8_t>& stream,
+                                      std::optional<ProtectionStrategy> keyspec, bool inband,
+                                      const std::string& name) {
+  const std::string in_obu = name + ".obu";
+  const std::string out_mp4 = name + ".mp4";
+  write_bytes_to_file(in_obu, stream);
+
+  OBUParser parser;
+  EXPECT_TRUE(parser.parse_file(in_obu));
+  UserOptions user_opts;
+  user_opts.frame_rate = 30.0;
+  user_opts.inband_config = inband;
+  user_opts.keyspec = std::move(keyspec);
+  MuxStrategy strategy = determine_strategy(parser.get_statistics(), user_opts);
+  Av2Muxer muxer(in_obu, strategy);
+  std::vector<uint8_t> bytes;
+  if (muxer.package(parser, out_mp4))
+    bytes = read_bytes_from_file(out_mp4);
+  std::remove(in_obu.c_str());
+  std::remove(out_mp4.c_str());
+  return bytes;
+}
+
+std::vector<uint8_t> single_cvs_stream() {
+  std::vector<uint8_t> stream;
+  for (const auto& b :
+       {make_td_obu(), make_seq_header_obu(0, 0, 1, 0, CHROMA_FORMAT_420, 1, 176, 144),
+        make_clk_obu(0, 0)}) {
+    stream.insert(stream.end(), b.begin(), b.end());
+  }
+  return stream;
+}
+
+TEST(AV2ISOBMFFTest, DefaultProtectionFollowsCatchAllRule) {
+  auto ks = keyspec_from_json(kConstIvKeyspec, "test_ks_default");
+  ASSERT_TRUE(ks.has_value());
+  EncryptionSettings settings;
+  std::string err;
+  ASSERT_TRUE(ks->get_default_protection(settings, err)) << err;
+  EXPECT_TRUE(settings.is_protected);
+  ASSERT_NE(settings.key, nullptr);
+  EXPECT_EQ(settings.key->kid[15], 0x01);
+  EXPECT_EQ(settings.key->kid[14], 0x02);
+
+  auto layer_only = keyspec_from_json(R"({
+    "keys": [{"kid": "00000000000000000000000000000201",
+              "cek": "00000000000000000000000000000300",
+              "constant_iv": "000102030405060708090a0b0c0d0e0f"}],
+    "layer_key_association": [{"xlayer_id": 0, "protected": true,
+                               "kid": "00000000000000000000000000000201"}]
+  })",
+                                      "test_ks_layer_only");
+  ASSERT_TRUE(layer_only.has_value());
+  EXPECT_FALSE(layer_only->get_default_protection(settings, err));
+  EXPECT_NE(err.find("catch-all"), std::string::npos);
+}
+
+TEST(AV2ISOBMFFTest, ProtectedOutOfBandSampleEntry) {
+  auto ks = keyspec_from_json(kConstIvKeyspec, "test_ks_oob");
+  ASSERT_TRUE(ks.has_value());
+  const auto mp4 = mux_with_keyspec(single_cvs_stream(), ks, /*inband=*/false, "test_prot_oob");
+  ASSERT_FALSE(mp4.empty());
+
+  EXPECT_EQ(find_all_fourcc(mp4, "encv").size(), 1u);
+  ASSERT_EQ(find_all_fourcc(mp4, "frma").size(), 1u);
+  const size_t frma = find_all_fourcc(mp4, "frma")[0];
+  EXPECT_EQ(std::string(mp4.begin() + frma + 4, mp4.begin() + frma + 8), "av2E");
+
+  const auto tenc = find_all_fourcc(mp4, "tenc");
+  ASSERT_EQ(tenc.size(), 1u);
+  std::vector<uint8_t> expected = {1, 0, 0, 0, 0x00, 0x19, 0x01, 0x00};
+  for (int i = 0; i < 14; ++i)
+    expected.push_back(0);
+  expected.push_back(0x02);
+  expected.push_back(0x01);
+  expected.push_back(16);
+  for (uint8_t i = 0; i < 16; ++i)
+    expected.push_back(i);
+  EXPECT_EQ(
+    std::vector<uint8_t>(mp4.begin() + tenc[0] + 4, mp4.begin() + tenc[0] + 4 + expected.size()),
+    expected);
+}
+
+TEST(AV2ISOBMFFTest, ProtectedInBandSampleEntry) {
+  auto ks = keyspec_from_json(kConstIvKeyspec, "test_ks_inband");
+  ASSERT_TRUE(ks.has_value());
+  const auto mp4 = mux_with_keyspec(single_cvs_stream(), ks, /*inband=*/true, "test_prot_inband");
+  ASSERT_FALSE(mp4.empty());
+
+  EXPECT_EQ(find_all_fourcc(mp4, "encv").size(), 1u);
+  ASSERT_EQ(find_all_fourcc(mp4, "frma").size(), 1u);
+  const size_t frma = find_all_fourcc(mp4, "frma")[0];
+  EXPECT_EQ(std::string(mp4.begin() + frma + 4, mp4.begin() + frma + 8), "av2e");
+}
+
+TEST(AV2ISOBMFFTest, PerSampleIvCatchAllWritesIvSizeWithoutConstantIv) {
+  auto ks = keyspec_from_json(R"({
+    "keys": [{"kid": "00000000000000000000000000000203",
+              "cek": "00000000000000000000000000000303",
+              "per_sample_iv_size": 8, "iv": "00000000000000000000000000000004"}],
+    "layer_key_association": [{"protected": true, "kid": "00000000000000000000000000000203"}]
+  })",
+                              "test_ks_iv8");
+  ASSERT_TRUE(ks.has_value());
+  const auto mp4 = mux_with_keyspec(single_cvs_stream(), ks, false, "test_prot_iv8");
+  ASSERT_FALSE(mp4.empty());
+
+  const auto tenc = find_all_fourcc(mp4, "tenc");
+  ASSERT_EQ(tenc.size(), 1u);
+  const size_t box_size = (uint32_t(mp4[tenc[0] - 4]) << 24) | (uint32_t(mp4[tenc[0] - 3]) << 16) |
+                          (uint32_t(mp4[tenc[0] - 2]) << 8) | mp4[tenc[0] - 1];
+  EXPECT_EQ(box_size, 32u);
+  EXPECT_EQ(mp4[tenc[0] + 4 + 6], 1);  // isProtected
+  EXPECT_EQ(mp4[tenc[0] + 4 + 7], 8);  // Per_Sample_IV_Size
+}
+
+TEST(AV2ISOBMFFTest, UnprotectedCatchAllWritesClearDefaults) {
+  auto ks = keyspec_from_json(R"({
+    "keys": [{"kid": "00000000000000000000000000000203",
+              "cek": "00000000000000000000000000000303",
+              "per_sample_iv_size": 16, "iv": "00000000000000000000000000000004"}],
+    "layer_key_association": [{"protected": false},
+                              {"xlayer_id": 0, "protected": true,
+                               "kid": "00000000000000000000000000000203"}]
+  })",
+                              "test_ks_clear");
+  ASSERT_TRUE(ks.has_value());
+  const auto mp4 = mux_with_keyspec(single_cvs_stream(), ks, false, "test_prot_clear");
+  ASSERT_FALSE(mp4.empty());
+
+  const auto tenc = find_all_fourcc(mp4, "tenc");
+  ASSERT_EQ(tenc.size(), 1u);
+  EXPECT_EQ(mp4[tenc[0] + 4 + 6], 0);  // isProtected
+  EXPECT_EQ(mp4[tenc[0] + 4 + 7], 0);  // Per_Sample_IV_Size
+}
+
+TEST(AV2ISOBMFFTest, EverySampleEntryOfAMultiCvsStreamIsProtected) {
+  std::vector<uint8_t> stream;
+  for (const auto& b :
+       {make_td_obu(), make_seq_header_obu(0, 0, 1, 0, CHROMA_FORMAT_420, 1, 176, 144),
+        make_clk_obu(0, 0), make_td_obu(),
+        make_seq_header_obu(0, 0, 1, 0, CHROMA_FORMAT_420, 1, 160, 120), make_clk_obu(0, 0)}) {
+    stream.insert(stream.end(), b.begin(), b.end());
+  }
+  auto ks = keyspec_from_json(kConstIvKeyspec, "test_ks_multi");
+  ASSERT_TRUE(ks.has_value());
+  const auto mp4 = mux_with_keyspec(stream, ks, false, "test_prot_multi");
+  ASSERT_FALSE(mp4.empty());
+
+  EXPECT_EQ(find_all_fourcc(mp4, "encv").size(), 2u);
+  EXPECT_EQ(find_all_fourcc(mp4, "tenc").size(), 2u);
+}
+
+TEST(AV2ISOBMFFTest, KeyspecWithoutCatchAllFailsToMux) {
+  auto ks = keyspec_from_json(R"({
+    "keys": [{"kid": "00000000000000000000000000000201",
+              "cek": "00000000000000000000000000000300",
+              "constant_iv": "000102030405060708090a0b0c0d0e0f"}],
+    "layer_key_association": [{"xlayer_id": 0, "protected": true,
+                               "kid": "00000000000000000000000000000201"}]
+  })",
+                              "test_ks_nocatch");
+  ASSERT_TRUE(ks.has_value());
+  EXPECT_TRUE(mux_with_keyspec(single_cvs_stream(), ks, false, "test_prot_nocatch").empty());
+}
+
+TEST(AV2ISOBMFFTest, NoKeyspecLeavesSampleEntryClear) {
+  const auto mp4 = mux_with_keyspec(single_cvs_stream(), std::nullopt, false, "test_prot_none");
+  ASSERT_FALSE(mp4.empty());
+  EXPECT_TRUE(find_all_fourcc(mp4, "encv").empty());
+  EXPECT_TRUE(find_all_fourcc(mp4, "sinf").empty());
+}
+
+#endif  // AV2_ENCRYPTION
 
 }  // namespace
 }  // namespace av2_obu

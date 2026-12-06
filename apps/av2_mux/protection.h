@@ -58,6 +58,9 @@ class ProtectionStrategy {
                            uint8_t tile_group_idx, EncryptionSettings& out,
                            std::string& err) const;
 
+  // Entry-level default (tenc): the rule with no layer fields. False with err set if absent.
+  bool get_default_protection(EncryptionSettings& out, std::string& err) const;
+
   // Demux side: key lookup by KID read from the container.
   const Key* get_decryption_info(const Bytes16& kid) const;
 

@@ -74,6 +74,14 @@ if(BUILD_CONTAINER_TOOLS)
       ${CMAKE_SOURCE_DIR}/apps/av2_demux
   )
 
+  if(BUILD_ENCRYPTION_TOOLS)
+    target_sources(test_av2_isobmff PRIVATE
+      ${CMAKE_SOURCE_DIR}/apps/av2_mux/mp4_protection.cpp
+      ${CMAKE_SOURCE_DIR}/apps/av2_mux/protection.cpp
+    )
+    target_compile_definitions(test_av2_isobmff PRIVATE AV2_ENCRYPTION=1)
+  endif()
+
   add_test(NAME AV2ISOBMFFTests COMMAND test_av2_isobmff)
 
   set_property(TARGET test_av2_isobmff PROPERTY CXX_STANDARD 17)

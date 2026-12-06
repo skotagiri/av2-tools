@@ -38,11 +38,44 @@ namespace av2_obu {
 Av2Muxer::Av2Muxer(const std::string& input_path, const MuxStrategy& strategy)
     : input_path_(input_path), strategy_(strategy) {}
 
+bool Av2Muxer::protect_sample_entry(uint32_t desc_idx) {
+  if (!strategy_.protection) return true;
+#ifdef AV2_ENCRYPTION
+  EncryptionSettings settings;
+  std::string err;
+  if (!strategy_.protection->get_default_protection(settings, err)) {
+    MUX_ERROR("{}", err);
+    return false;
+  }
+
+  TrackEncryption enc;
+  enc.scheme_type = fourcc('c', 'b', 'c', 's');
+  enc.crypt_byte_block = strategy_.protection->crypt_blocks();
+  enc.skip_byte_block = strategy_.protection->skip_blocks();
+  enc.is_protected = settings.is_protected;
+  if (settings.key) {
+    enc.kid = settings.key->kid;
+    enc.per_sample_iv_size = settings.key->per_sample_iv_size;
+    if (settings.key->constant_iv) {
+      enc.constant_iv.assign(settings.key->constant_iv->begin(), settings.key->constant_iv->end());
+    }
+  }
+  return writer_.add_protection(enc, desc_idx);
+#else
+  (void)desc_idx;
+  MUX_ERROR("--keyspec needs a build with BUILD_ENCRYPTION_TOOLS=ON");
+  return false;
+#endif
+}
+
 bool Av2Muxer::package(const OBUParser& parser, const std::string& output_path) {
   input_ifs_.open(input_path_, std::ios::binary);
   if (!input_ifs_) {
     MUX_ERROR("Failed to open {} for byte extraction", input_path_);
     return false;
+  }
+  if (strategy_.protection) {
+    MUX_WARN("keyspec given: sample entries are marked protected, but samples are not encrypted yet");
   }
 
   if (!setup_video_track(parser)) return false;
@@ -208,6 +241,7 @@ bool Av2Muxer::setup_video_track(const OBUParser& parser) {
     if (!writer_.add_colr_nclx(colr, 1)) return false;
     if (!writer_.add_pixi(pixi, 1)) return false;
     if (has_pasp && !writer_.add_pasp(pasp_h, pasp_v, 1)) return false;
+    if (!protect_sample_entry(1)) return false;
     last_colr_ = colr;
     return true;
   }
@@ -417,6 +451,7 @@ bool Av2Muxer::setup_video_track(const OBUParser& parser) {
 
     if (!writer_.add_pixi(pixi, new_desc_idx)) return false;
     if (has_pasp && !writer_.add_pasp(pasp_h, pasp_v, new_desc_idx)) return false;
+    if (!protect_sample_entry(new_desc_idx)) return false;
 
     MUX_DEBUG("configOBUs (desc_idx={}): {} OBU(s)", new_desc_idx, config_count);
     MUX_DEBUG("colr/nclx ({}): cp={} tc={} mc={} full_range={}",

@@ -177,6 +177,17 @@ bool ProtectionStrategy::get_protection_info(uint8_t x, uint8_t m, uint8_t t, ui
   return true;
 }
 
+bool ProtectionStrategy::get_default_protection(EncryptionSettings& out, std::string& err) const {
+  for (const LayerRule& r : rules_) {
+    if (r.mask != 0) continue;
+    out.is_protected = r.is_protected;
+    out.key = r.is_protected ? &keys_[r.key_idx] : nullptr;
+    return true;
+  }
+  err = "keyspec has no catch-all rule (no layer fields) to use as the track default";
+  return false;
+}
+
 const Key* ProtectionStrategy::get_decryption_info(const Bytes16& kid) const {
   for (const Key& k : keys_)
     if (k.kid == kid) return &k;
