@@ -662,3 +662,230 @@ TEST(CencAtomsSenc, DecodeTwiceFails) {
   EXPECT_NE(senc->decode(senc, 8, 0), MP4NoErr);
   parsed->destroy(parsed);
 }
+
+namespace {
+
+MP4SampleAuxiliaryInformationSizesAtomPtr new_saiz() {
+  MP4AtomPtr atom = nullptr;
+  EXPECT_EQ(MP4CreateAtom(MP4SampleAuxiliaryInformationSizesAtomType, &atom), MP4NoErr);
+  return reinterpret_cast<MP4SampleAuxiliaryInformationSizesAtomPtr>(atom);
+}
+
+void set_sizes(MP4SampleAuxiliaryInformationSizesAtomPtr saiz, const std::vector<uint32_t>& sizes) {
+  saiz->default_sample_info_size = 0;
+  saiz->sample_count = static_cast<u32>(sizes.size());
+  saiz->sample_info_sizes = static_cast<u32*>(malloc(sizes.size() * sizeof(u32)));
+  std::copy(sizes.begin(), sizes.end(), saiz->sample_info_sizes);
+}
+
+Bytes saiz_header(uint32_t size, uint8_t version, uint8_t flags = 0) {
+  return {0, 0, 0, static_cast<uint8_t>(size), 's', 'a', 'i', 'z', version, 0, 0, flags};
+}
+
+// Serializes and returns the written version byte.
+uint8_t saiz_version_of(MP4SampleAuxiliaryInformationSizesAtomPtr saiz) {
+  const Bytes bytes = serialize_atom(reinterpret_cast<MP4AtomPtr>(saiz));
+  return bytes[8];
+}
+
+}  // namespace
+
+TEST(CencAtomsSaiz, Version0DefaultSize) {
+  auto* saiz = new_saiz();
+  saiz->default_sample_info_size = 24;
+  saiz->sample_count = 5;
+
+  Bytes expected = saiz_header(17, 0);
+  append(expected, {24, 0, 0, 0, 5});
+  EXPECT_EQ(serialize_atom(reinterpret_cast<MP4AtomPtr>(saiz)), expected);
+  saiz->destroy(reinterpret_cast<MP4AtomPtr>(saiz));
+}
+
+TEST(CencAtomsSaiz, Version0ExplicitSizes) {
+  auto* saiz = new_saiz();
+  set_sizes(saiz, {10, 255, 0});
+
+  Bytes expected = saiz_header(20, 0);
+  append(expected, {0, 0, 0, 0, 3, 10, 255, 0});
+  EXPECT_EQ(serialize_atom(reinterpret_cast<MP4AtomPtr>(saiz)), expected);
+  saiz->destroy(reinterpret_cast<MP4AtomPtr>(saiz));
+}
+
+TEST(CencAtomsSaiz, Version1ExplicitSizes) {
+  auto* saiz = new_saiz();
+  set_sizes(saiz, {10, 256, 300});
+
+  Bytes expected = saiz_header(24, 1);
+  append(expected, {0, 0, 0, 0, 0, 3, 0, 10, 1, 0, 1, 44});
+  EXPECT_EQ(serialize_atom(reinterpret_cast<MP4AtomPtr>(saiz)), expected);
+  saiz->destroy(reinterpret_cast<MP4AtomPtr>(saiz));
+}
+
+TEST(CencAtomsSaiz, Version2ExplicitSizes) {
+  auto* saiz = new_saiz();
+  set_sizes(saiz, {1, 65536});
+
+  Bytes expected = saiz_header(28, 2);
+  append(expected, {0, 0, 0, 0, 0, 0, 0, 2});
+  append(expected, {0, 0, 0, 1, 0, 1, 0, 0});
+  EXPECT_EQ(serialize_atom(reinterpret_cast<MP4AtomPtr>(saiz)), expected);
+  saiz->destroy(reinterpret_cast<MP4AtomPtr>(saiz));
+}
+
+TEST(CencAtomsSaiz, VersionFollowsLargestSize) {
+  const struct {
+    uint32_t largest;
+    uint8_t version;
+  } cases[] = {{255, 0}, {256, 1}, {65535, 1}, {65536, 2}};
+  for (const auto& c : cases) {
+    SCOPED_TRACE(c.largest);
+    auto* explicit_sizes = new_saiz();
+    set_sizes(explicit_sizes, {1, c.largest});
+    EXPECT_EQ(saiz_version_of(explicit_sizes), c.version);
+    EXPECT_EQ(explicit_sizes->requiredVersion(reinterpret_cast<MP4AtomPtr>(explicit_sizes)),
+              c.version);
+    explicit_sizes->destroy(reinterpret_cast<MP4AtomPtr>(explicit_sizes));
+
+    auto* by_default = new_saiz();
+    by_default->default_sample_info_size = c.largest;
+    by_default->sample_count = 2;
+    EXPECT_EQ(saiz_version_of(by_default), c.version);
+    by_default->destroy(reinterpret_cast<MP4AtomPtr>(by_default));
+  }
+}
+
+TEST(CencAtomsSaiz, DefaultSizeWidths) {
+  auto* v1 = new_saiz();
+  v1->default_sample_info_size = 256;
+  v1->sample_count = 7;
+  Bytes expected = saiz_header(18, 1);
+  append(expected, {1, 0, 0, 0, 0, 7});
+  EXPECT_EQ(serialize_atom(reinterpret_cast<MP4AtomPtr>(v1)), expected);
+  v1->destroy(reinterpret_cast<MP4AtomPtr>(v1));
+
+  auto* v2 = new_saiz();
+  v2->default_sample_info_size = 65536;
+  v2->sample_count = 7;
+  expected = saiz_header(20, 2);
+  append(expected, {0, 1, 0, 0, 0, 0, 0, 7});
+  EXPECT_EQ(serialize_atom(reinterpret_cast<MP4AtomPtr>(v2)), expected);
+  v2->destroy(reinterpret_cast<MP4AtomPtr>(v2));
+}
+
+TEST(CencAtomsSaiz, AuxInfoTypeFields) {
+  auto* saiz = new_saiz();
+  saiz->flags = 1;
+  saiz->aux_info_type = MP4_FOUR_CHAR_CODE('c', 'b', 'c', 's');
+  saiz->aux_info_type_parameter = 1;
+  saiz->default_sample_info_size = 20;
+  saiz->sample_count = 2;
+
+  Bytes expected = saiz_header(25, 0, 1);
+  append(expected, {'c', 'b', 'c', 's', 0, 0, 0, 1, 20, 0, 0, 0, 2});
+  const Bytes bytes = serialize_atom(reinterpret_cast<MP4AtomPtr>(saiz));
+  EXPECT_EQ(bytes, expected);
+
+  auto* out = reinterpret_cast<MP4SampleAuxiliaryInformationSizesAtomPtr>(parse_atom(bytes));
+  ASSERT_NE(out, nullptr);
+  EXPECT_EQ(out->aux_info_type, saiz->aux_info_type);
+  EXPECT_EQ(out->aux_info_type_parameter, 1u);
+  EXPECT_EQ(out->default_sample_info_size, 20u);
+  saiz->destroy(reinterpret_cast<MP4AtomPtr>(saiz));
+  out->destroy(reinterpret_cast<MP4AtomPtr>(out));
+}
+
+TEST(CencAtomsSaiz, ParseRoundTripKeepsVersion) {
+  // Version 1 with sizes that would fit version 0 stays version 1.
+  Bytes v1_small = saiz_header(22, 1);
+  append(v1_small, {0, 0, 0, 0, 0, 2, 0, 3, 0, 4});
+  MP4AtomPtr parsed = parse_atom(v1_small);
+  ASSERT_NE(parsed, nullptr);
+  auto* saiz = reinterpret_cast<MP4SampleAuxiliaryInformationSizesAtomPtr>(parsed);
+  ASSERT_EQ(saiz->sample_count, 2u);
+  EXPECT_EQ(saiz->sample_info_sizes[0], 3u);
+  EXPECT_EQ(saiz->sample_info_sizes[1], 4u);
+  EXPECT_EQ(serialize_atom(parsed), v1_small);
+  parsed->destroy(parsed);
+
+  Bytes v2 = saiz_header(28, 2);
+  append(v2, {0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 7, 0, 2, 0, 0});
+  parsed = parse_atom(v2);
+  ASSERT_NE(parsed, nullptr);
+  saiz = reinterpret_cast<MP4SampleAuxiliaryInformationSizesAtomPtr>(parsed);
+  EXPECT_EQ(saiz->sample_info_sizes[1], 0x20000u);
+  EXPECT_EQ(serialize_atom(parsed), v2);
+  parsed->destroy(parsed);
+}
+
+TEST(CencAtomsSaiz, AddSizesKeepsWideValues) {
+  auto* saiz = new_saiz();
+  MP4Handle h = nullptr;
+  ASSERT_EQ(MP4NewHandle(3 * sizeof(u32), &h), MP4NoErr);
+  const uint32_t wide[3] = {10, 70000, 300};
+  memcpy(*h, wide, sizeof(wide));
+  ASSERT_EQ(saiz->addSizes(reinterpret_cast<MP4AtomPtr>(saiz), 3, h), MP4NoErr);
+  MP4DisposeHandle(h);
+
+  ASSERT_EQ(saiz->sample_count, 3u);
+  EXPECT_EQ(saiz->sample_info_sizes[1], 70000u);
+  EXPECT_EQ(saiz_version_of(saiz), 2);
+  saiz->destroy(reinterpret_cast<MP4AtomPtr>(saiz));
+}
+
+TEST(CencAtomsSaiz, MergeSizes) {
+  auto* a = new_saiz();
+  a->default_sample_info_size = 100;
+  a->sample_count = 2;
+  auto* same = new_saiz();
+  same->default_sample_info_size = 100;
+  same->sample_count = 3;
+  ASSERT_EQ(a->mergeSizes(reinterpret_cast<MP4AtomPtr>(a), reinterpret_cast<MP4AtomPtr>(same)),
+            MP4NoErr);
+  EXPECT_EQ(a->default_sample_info_size, 100u);
+  EXPECT_EQ(a->sample_count, 5u);
+
+  auto* other = new_saiz();
+  set_sizes(other, {300, 5});
+  ASSERT_EQ(a->mergeSizes(reinterpret_cast<MP4AtomPtr>(a), reinterpret_cast<MP4AtomPtr>(other)),
+            MP4NoErr);
+  ASSERT_EQ(a->default_sample_info_size, 0u);
+  ASSERT_EQ(a->sample_count, 7u);
+  const uint32_t expected[7] = {100, 100, 100, 100, 100, 300, 5};
+  EXPECT_TRUE(std::equal(expected, expected + 7, a->sample_info_sizes));
+  EXPECT_EQ(saiz_version_of(a), 1);
+
+  a->destroy(reinterpret_cast<MP4AtomPtr>(a));
+  same->destroy(reinterpret_cast<MP4AtomPtr>(same));
+  other->destroy(reinterpret_cast<MP4AtomPtr>(other));
+}
+
+TEST(CencAtomsSaiz, SerializeRejectsMissingSizes) {
+  auto* saiz = new_saiz();
+  saiz->sample_count = 4;
+  MP4AtomPtr a = reinterpret_cast<MP4AtomPtr>(saiz);
+  ASSERT_EQ(a->calculateSize(a), MP4NoErr);
+  Bytes buf(a->size);
+  EXPECT_NE(a->serialize(a, reinterpret_cast<char*>(buf.data())), MP4NoErr);
+  a->destroy(a);
+}
+
+TEST(CencAtomsSaiz, ParseRejectsMalformed) {
+  Bytes v3 = saiz_header(17, 3);
+  append(v3, {1, 0, 0, 0, 1});
+  EXPECT_NE(try_parse(v3), MP4NoErr);
+
+  // sample_count larger than the sizes present.
+  Bytes truncated = saiz_header(20, 1);
+  append(truncated, {0, 0, 0, 0, 0, 9, 0, 3});
+  EXPECT_NE(try_parse(truncated), MP4NoErr);
+
+  // Huge sample_count must fail before allocating.
+  Bytes huge = saiz_header(17, 2);
+  append(huge, {0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF});
+  EXPECT_NE(try_parse(huge), MP4NoErr);
+
+  // Bytes left over after the sizes.
+  Bytes trailing = saiz_header(20, 0);
+  append(trailing, {0, 0, 0, 0, 1, 7, 9, 9});
+  EXPECT_NE(try_parse(trailing), MP4NoErr);
+}
