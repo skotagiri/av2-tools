@@ -15,6 +15,7 @@
 #include <vector>
 
 #include <av2_obu/core/av2_math.h>
+#include <av2_obu/core/av2_sequence_header.h>
 #include <av2_obu/core/bitstream_reader.h>
 #include <av2_obu/core/bitstream_writer.h>
 #include <av2_obu/core/tile_grid.h>
@@ -379,6 +380,41 @@ TEST(TileInfo, SequenceGridIsNotReusedWhenTheFrameCannotHoldIt) {
   ASSERT_TRUE(parse_tile_info(bits.reader, seq, ctx, ti));
   EXPECT_EQ(bits.consumed(), 3u);
   EXPECT_EQ(ti.num_tiles(), 1u);
+}
+
+TEST(SequenceTileConfig, KeepsTheParsedGridForFrameLevelTileInfo) {
+  BitstreamWriter w;
+  w.write_bit(1);  // seq_tile_info_present_flag
+  w.write_bit(1);  // allow_tile_info_change
+  w.write_bit(1);  // uniform_tile_spacing_flag
+  for (uint32_t b : {1u, 1u, 0u})
+    w.write_bit(b);  // 4 tile columns
+  for (uint32_t b : {1u, 0u})
+    w.write_bit(b);  // 2 tile rows
+  Bits bits(w);
+
+  SequenceTileConfig config;
+  ASSERT_TRUE(config.parse(bits.reader, kWidth, kHeight, /*use_256x256_superblock=*/false,
+                           /*use_128x128_superblock=*/true, /*seq_level_idx=*/31, /*seq_tier=*/0));
+  EXPECT_EQ(bits.consumed(), 8u);
+  EXPECT_EQ(config.seq_tile_info_present_flag, 1u);
+  EXPECT_EQ(config.allow_tile_info_change, 1u);
+  EXPECT_EQ(config.grid.tile_cols, 4u);
+  EXPECT_EQ(config.grid.tile_rows, 2u);
+  EXPECT_EQ(config.grid.sb_col_starts, (Starts{0, 4, 8, 12}));
+  EXPECT_TRUE(config.grid.uniform_spacing);
+}
+
+TEST(SequenceTileConfig, AbsentTileInfoReadsOneBitAndLeavesTheGridEmpty) {
+  BitstreamWriter w;
+  w.write_bit(0);
+  Bits bits(w);
+
+  SequenceTileConfig config;
+  ASSERT_TRUE(config.parse(bits.reader, kWidth, kHeight, false, true, 31, 0));
+  EXPECT_EQ(bits.consumed(), 1u);
+  EXPECT_EQ(config.seq_tile_info_present_flag, 0u);
+  EXPECT_TRUE(config.grid.sb_col_starts.empty());
 }
 
 }  // namespace av2_obu
