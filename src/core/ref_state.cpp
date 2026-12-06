@@ -257,6 +257,10 @@ PastFutureRefs get_past_future_cur_ref_lists(const DecoderRefState& refs,
   return out;
 }
 
+bool is_first_slot_with_ref(const DecoderRefState& refs, size_t i) {
+  return first_slot_with_ref(refs, i);
+}
+
 int32_t get_disp_order_hint(const DecoderRefState& refs, const AV2SequenceHeader& sh,
                             uint32_t obu_mlayer_id, uint32_t obu_tlayer_id,
                             uint32_t order_hint_lsbs, bool lsbs_are_final) {

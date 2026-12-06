@@ -41,6 +41,9 @@ struct RefSlotState {
   uint32_t base_q_idx = 0;
   bool implicit_output_frame = false;
   bool immediate_output_frame = false;
+  bool filters_on[3] = {};            // RefFrameFiltersOn: frame-level loop restoration filters
+  uint32_t num_filter_classes = 1;    // RefNumFilterClasses
+  uint32_t num_total_refs = 0;        // RefNumTotalRefs
 };
 
 class DecoderRefState {
@@ -58,6 +61,9 @@ private:
   std::array<RefSlotState, NUM_REF_FRAMES> slots_{};
   int64_t frame_counter_ = -1;
 };
+
+// first_slot_with_ref( i ): slot i holds a frame and no lower slot holds the same frame.
+bool is_first_slot_with_ref(const DecoderRefState& refs, size_t i);
 
 // Inputs of get_ref_frames() that come from the OBU and the frame header.
 struct RefSelectionInput {

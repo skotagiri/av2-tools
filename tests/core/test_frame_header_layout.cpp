@@ -63,8 +63,12 @@ AV2SequenceHeader base_sequence() {
   sh.frame_width_bits_minus_1 = 15;
   sh.frame_height_bits_minus_1 = 15;
   sh.inter_config.NumRefFrames = 8;
+  sh.inter_config.ActiveNumRefFrames = 7;
   sh.inter_config.OrderHintBits = 7;
   sh.segment_config.MaxSegments = 8;
+  sh.inter_config.seq_enabled_motion_modes.assign(MOTION_MODES, 0);
+  sh.TLayerDependencyMap[0][0][0] = 1;
+  sh.MLayerDependencyMap[0][0] = 1;
   return sh;
 }
 
@@ -411,6 +415,276 @@ TEST(IntraFrameHeaderLayout, RejectsWhatItCannotLayOut) {
     const Result r = parse(w, sh);
     EXPECT_FALSE(r.ok);
   }
+}
+
+// ---- inter frames ----
+
+RefSlotState ref_slot(uint32_t type, int32_t order_hint, uint32_t w, uint32_t h, uint32_t q) {
+  RefSlotState s;
+  s.frame_type = type;
+  s.order_hint = order_hint;
+  s.order_hint_lsbs = static_cast<uint32_t>(order_hint);
+  s.frame_width = w;
+  s.frame_height = h;
+  s.base_q_idx = q;
+  return s;
+}
+
+// Slot 0: a 64x64 key frame at order hint 0. Slot 1: a 64x64 inter frame at order hint 4.
+DecoderRefState two_refs() {
+  DecoderRefState refs;
+  refs.refresh(1u << 0, ref_slot(KEY_FRAME, 0, 64, 64, 80));
+  refs.refresh(1u << 1, ref_slot(INTER_FRAME, 4, 64, 64, 90));
+  return refs;
+}
+
+AV2SequenceHeader inter_sequence() {
+  AV2SequenceHeader sh = base_sequence();
+  sh.inter_config.explicit_ref_frame_map = 1;
+  return sh;
+}
+
+// Regular tile group, inter frame at order hint 8 with an explicit two-entry reference list.
+void write_inter_prefix(BitstreamWriter& w, bool signal_primary = false, uint32_t primary = 0,
+                        uint32_t override_flag = 0) {
+  w.write_bit(1);               // cur_mfh_id
+  w.write_bit(1);               // seq_header_id_in_frame_header
+  w.write_bit(1);               // frame_is_inter
+  w.write_bit(1);               // immediate_output_frame
+  w.write_bit(override_flag);   // frame_size_override_flag
+  w.write_bits(8, 7);           // order_hint
+  w.write_bit(signal_primary);  // signal_primary_ref_frame
+  w.write_bit(0);               // disable_cross_frame_cdf_init
+  if (signal_primary)
+    w.write_bits(primary, 3);
+  w.write_bits(0x04, 8);  // refresh_frame_flags
+  w.write_bit(1);         // frame_explicit_ref_frame_map
+  w.write_bits(2, 3);     // num_total_refs
+  w.write_bits(0, 3);     // ref_frame_idx[0]
+  w.write_bits(1, 3);     // ref_frame_idx[1]
+}
+
+Result parse_inter(BitstreamWriter& w, const AV2SequenceHeader& sh, const DecoderRefState& refs) {
+  Result r;
+  r.total_bits = w.bit_count();
+  w.byte_align();
+  std::vector<uint8_t> data = w.bytes();
+  BitstreamReader br(data);
+  r.ok = parse_frame_header_layout(br, OBUType::REGULAR_TILE_GROUP, FrameHeaderContext{}, sh, refs,
+                                   r.layout, &r.error);
+  r.consumed = br.bits_read();
+  return r;
+}
+
+// use_qtr_precision_mv, is_filter_switchable, disable_cdf_update and the tile_info bit.
+void write_inter_motion_and_tile(BitstreamWriter& w) {
+  w.write_bit(0);  // allow_intrabc
+  w.write_bit(1);  // use_qtr_precision_mv
+  w.write_bit(1);  // is_filter_switchable
+  w.write_bit(0);  // disable_cdf_update
+  w.write_bit(1);  // uniform_tile_spacing_flag
+}
+
+// tx_mode_select, reference_select, skip_mode_present and reduced_tx_set.
+void write_inter_tail(BitstreamWriter& w) {
+  w.write_bits(0, 2);  // deblocking off
+  w.write_bit(1);      // tx_mode_select
+  w.write_bit(1);      // reference_select
+  w.write_bit(0);      // skip_mode_present
+  w.write_bits(0, 2);  // reduced_tx_set
+}
+
+TEST(InterFrameHeaderLayout, ExplicitReferencesThroughReducedTxSet) {
+  const AV2SequenceHeader sh = inter_sequence();
+  BitstreamWriter w;
+  write_inter_prefix(w);
+  write_inter_motion_and_tile(w);
+  write_plain_quant(w, 120);
+  write_inter_tail(w);
+  const Result r = parse_inter(w, sh, two_refs());
+  ASSERT_TRUE(r.ok) << r.error;
+  EXPECT_EQ(r.layout.end_bit, r.total_bits);
+  EXPECT_EQ(r.layout.order_hint, 8);
+  EXPECT_EQ(r.layout.slot.num_total_refs, 2u);
+  EXPECT_EQ(r.layout.slot.frame_type, static_cast<uint32_t>(INTER_FRAME));
+  EXPECT_EQ(r.layout.base_q_idx, 120u);
+  EXPECT_TRUE(r.layout.has_tile_data);
+}
+
+TEST(InterFrameHeaderLayout, ImplicitReferencesAndFrameSizeFromAReference) {
+  AV2SequenceHeader sh = base_sequence();  // explicit_ref_frame_map stays 0
+  DecoderRefState refs;
+  refs.refresh(1u << 0, ref_slot(KEY_FRAME, 0, 32, 32, 80));
+  BitstreamWriter w;
+  w.write_bit(1);
+  w.write_bit(1);      // cur_mfh_id, seq_header_id_in_frame_header
+  w.write_bit(1);      // frame_is_inter
+  w.write_bit(1);      // immediate_output_frame
+  w.write_bit(1);      // frame_size_override_flag
+  w.write_bits(8, 7);  // order_hint
+  w.write_bit(0);
+  w.write_bit(0);         // signal_primary_ref_frame, disable_cross_frame_cdf_init
+  w.write_bits(0x02, 8);  // refresh_frame_flags
+  w.write_bit(1);         // found_ref: the one implicit reference
+  write_inter_motion_and_tile(w);
+  write_plain_quant(w, 120);
+  write_inter_tail(w);
+  const Result r = parse_inter(w, sh, refs);
+  ASSERT_TRUE(r.ok) << r.error;
+  EXPECT_EQ(r.layout.slot.num_total_refs, 1u);
+  EXPECT_EQ(r.layout.info.FrameWidth, 32u);
+  EXPECT_EQ(r.layout.mi_cols, 8u);
+  EXPECT_EQ(r.layout.end_bit, r.total_bits);
+}
+
+TEST(InterFrameHeaderLayout, BruInactiveFrameEndsAfterFilmGrain) {
+  AV2SequenceHeader sh = inter_sequence();
+  sh.inter_config.enable_bru = 1;
+  BitstreamWriter w;
+  w.write_bit(1);
+  w.write_bit(1);
+  w.write_bit(1);  // frame_is_inter
+  w.write_bit(1);  // immediate_output_frame
+  w.write_bit(0);  // frame_size_override_flag
+  w.write_bits(8, 7);
+  w.write_bit(0);
+  w.write_bit(0);
+  w.write_bits(0x04, 8);
+  w.write_bit(1);      // frame_explicit_ref_frame_map
+  w.write_bits(1, 3);  // num_total_refs
+  w.write_bits(1, 3);  // ref_frame_idx[0]
+  w.write_bit(1);      // use_bru; bru_ref has CeilLog2(1) = 0 bits
+  w.write_bit(1);      // bru_inactive
+  const Result r = parse_inter(w, sh, two_refs());
+  ASSERT_TRUE(r.ok) << r.error;
+  EXPECT_FALSE(r.layout.has_tile_data);
+  EXPECT_EQ(r.layout.base_q_idx, 90u);  // inherited from the reference
+  EXPECT_EQ(r.layout.end_bit, r.total_bits);
+}
+
+TEST(InterFrameHeaderLayout, PredictedSegmentationMapReadsUpdateAndTemporalFlags) {
+  const AV2SequenceHeader sh = inter_sequence();
+  BitstreamWriter w;
+  write_inter_prefix(w, true, 1);
+  write_inter_motion_and_tile(w);
+  w.write_bits(120, 9);  // base_q_idx
+  w.write_bit(1);        // segmentation_enabled
+  w.write_bits(0, 24);   // seg_info(): eight segments, no feature enabled
+  w.write_bit(1);        // segmentation_update_map
+  w.write_bit(0);        // segmentation_temporal_update
+  w.write_bit(0);        // using_qmatrix
+  w.write_bit(0);        // delta_q_present
+  write_inter_tail(w);
+  const Result r = parse_inter(w, sh, two_refs());
+  ASSERT_TRUE(r.ok) << r.error;
+  EXPECT_EQ(r.layout.end_bit, r.total_bits);
+}
+
+TEST(InterFrameHeaderLayout, LoopRestorationCopiesTheReferenceFilterClasses) {
+  AV2SequenceHeader sh = inter_sequence();
+  sh.filter_config.enable_restoration = 1;
+  sh.filter_config.lr_tools_disable = {{1, 1, 0}, {1, 1, 1}};  // luma: Wiener non-separable only
+  DecoderRefState refs = two_refs();
+  refs.slot(0).filters_on[0] = true;
+  refs.slot(0).num_filter_classes = 3;
+  BitstreamWriter w;
+  write_inter_prefix(w);
+  write_inter_motion_and_tile(w);
+  write_plain_quant(w, 120);
+  w.write_bits(0, 2);  // deblocking off
+  write_ns(w, 2, 1);   // luma tool_index: RESTORE_WIENER_NONSEP
+  w.write_bit(1);      // frame_filters_on[0]
+  w.write_bit(1);      // temporal_pred_flag
+  w.write_bit(0);      // rst_ref_pic_idx: CeilLog2(2) = 1 bit
+  w.write_bit(1);      // lr_luma_use_half_size
+  w.write_bit(1);      // tx_mode_select
+  w.write_bit(1);      // reference_select
+  w.write_bit(0);      // skip_mode_present
+  w.write_bits(0, 2);
+  const Result r = parse_inter(w, sh, refs);
+  ASSERT_TRUE(r.ok) << r.error;
+  EXPECT_EQ(r.layout.end_bit, r.total_bits);
+  EXPECT_EQ(r.layout.slot.num_filter_classes, 3u);
+  EXPECT_TRUE(r.layout.slot.filters_on[0]);
+}
+
+TEST(InterFrameHeaderLayout, ReferenceFiltersEnlargeTheFrameLevelFilterGroups) {
+  AV2SequenceHeader sh = inter_sequence();
+  sh.filter_config.enable_restoration = 1;
+  sh.filter_config.lr_tools_disable = {{1, 1, 0}, {1, 1, 1}};
+  DecoderRefState refs = two_refs();
+  refs.slot(0).filters_on[0] = true;
+  refs.slot(0).num_filter_classes = 3;
+  BitstreamWriter w;
+  write_inter_prefix(w);
+  write_inter_motion_and_tile(w);
+  write_plain_quant(w, 120);
+  w.write_bits(0, 2);
+  write_ns(w, 2, 1);   // RESTORE_WIENER_NONSEP
+  w.write_bit(1);      // frame_filters_on[0]
+  w.write_bit(0);      // temporal_pred_flag
+  w.write_bits(0, 3);  // num_filter_classes_idx -> one class
+  w.write_bit(1);      // lr_luma_use_half_size
+  // groups {1 class, 3 reference filters, 0}: the reference group is predicted
+  w.write_bit(0);     // use_alt_group
+  write_ns(w, 3, 1);  // decode_subexp(3, 4): final bits
+  w.write_bit(0);     // merged_param
+  w.write_bit(0);     // wiener_ns_length -> subset 0
+  for (int j : {0, 1})
+    write_subexp_short(w, 3, j);  // taps 0 and 1, k = 6
+  for (int j = 2; j < 6; ++j)
+    write_subexp_short(w, 2, j);  // taps 2..5, k = 5
+  w.write_bit(1);                 // tx_mode_select
+  w.write_bit(1);                 // reference_select
+  w.write_bit(0);                 // skip_mode_present
+  w.write_bits(0, 2);
+  const Result r = parse_inter(w, sh, refs);
+  ASSERT_TRUE(r.ok) << r.error;
+  EXPECT_EQ(r.layout.end_bit, r.total_bits);
+}
+
+TEST(InterFrameHeaderLayout, GlobalMotionFollowsTheReferenceChain) {
+  AV2SequenceHeader sh = inter_sequence();
+  sh.inter_config.enable_global_motion = 1;
+  DecoderRefState refs = two_refs();
+  refs.slot(0).num_total_refs = 2;
+  BitstreamWriter w;
+  write_inter_prefix(w);
+  write_inter_motion_and_tile(w);
+  write_plain_quant(w, 120);
+  w.write_bits(0, 2);  // deblocking off
+  w.write_bit(1);      // tx_mode_select
+  w.write_bit(1);      // reference_select
+  w.write_bit(0);      // skip_mode_present
+  w.write_bits(0, 2);  // reduced_tx_set
+  w.write_bit(1);      // use_global_motion
+  write_ns(w, 3, 0);   // our_ref = 0
+  write_ns(w, 2, 1);   // their_ref: the reference itself used two references
+  w.write_bit(1);      // is_global, reference 0
+  w.write_bit(1);      // is_rot_zoom
+  for (int i = 0; i < 4; ++i)
+    write_subexp_short(w, 3, 5);  // idx 2, 3, 0, 1
+  w.write_bit(0);                 // is_global, reference 1
+  const Result r = parse_inter(w, sh, refs);
+  ASSERT_TRUE(r.ok) << r.error;
+  EXPECT_EQ(r.layout.end_bit, r.total_bits);
+}
+
+TEST(InterFrameHeaderLayout, RejectsFramesWithoutTileData) {
+  const AV2SequenceHeader sh = inter_sequence();
+  const DecoderRefState refs = two_refs();
+  BitstreamWriter w;
+  w.write_bit(1);  // cur_mfh_id
+  w.write_bit(1);  // seq_header_id_in_frame_header
+  w.write_bits(0, 32);
+  w.byte_align();
+  std::vector<uint8_t> data = w.bytes();
+  BitstreamReader br(data);
+  FrameHeaderLayout layout;
+  std::string error;
+  EXPECT_FALSE(parse_frame_header_layout(br, OBUType::REGULAR_TIP, FrameHeaderContext{}, sh, refs,
+                                         layout, &error));
+  EXPECT_NE(error.find("TIP"), std::string::npos) << error;
 }
 
 }  // namespace
