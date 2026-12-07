@@ -348,8 +348,13 @@ bool Mp4Writer::add_pasp(uint32_t h_spacing, uint32_t v_spacing, uint32_t desc_i
 }
 
 bool Mp4Writer::add_sample(const std::vector<uint8_t>& bytes, uint32_t duration, bool is_sync,
-                           int32_t composition_offset, uint32_t desc_idx) {
+                           int32_t composition_offset, uint32_t desc_idx,
+                           const SampleEncryption* encryption) {
   if (!media_ || sample_entries_.find(desc_idx) == sample_entries_.end()) return false;
+  if (protection_ && !encryption) {
+    MUX_ERROR("add_sample() needs the SampleEncryption of a protected track");
+    return false;
+  }
 
   if (fragmented_) {
     if (!pending_sizes_.empty() &&
@@ -362,6 +367,7 @@ bool Mp4Writer::add_sample(const std::vector<uint8_t>& bytes, uint32_t duration,
   }
   current_desc_idx_ = desc_idx;
 
+  if (protection_) pending_encryption_.push_back(*encryption);
   pending_sizes_.push_back(static_cast<uint32_t>(bytes.size()));
   pending_data_.insert(pending_data_.end(), bytes.begin(), bytes.end());
   pending_durations_.push_back(duration);
@@ -497,6 +503,17 @@ bool Mp4Writer::flush_chunk() {
   }
 
   entries_attached_.insert(current_desc_idx_);
+#ifdef AV2_ENCRYPTION
+  if (protection_) {
+    if (fragmented_) {
+      if (!write_fragment_sai()) return false;
+    } else {
+      track_encryption_.insert(track_encryption_.end(), pending_encryption_.begin(),
+                               pending_encryption_.end());
+    }
+    pending_encryption_.clear();
+  }
+#endif
   pending_data_.clear();
   pending_sizes_.clear();
   pending_durations_.clear();
@@ -515,12 +532,18 @@ bool Mp4Writer::flush_chunk() {
 bool Mp4Writer::finalize(const std::string& output_path) {
   if (!movie_) return false;
   if (!flush_chunk()) return false;
+#ifdef AV2_ENCRYPTION
+  if (protection_ && !fragmented_ && !write_track_sai()) return false;
+#endif
 
   MP4Err err = MP4WriteMovieToFile(movie_, output_path.c_str());
   if (err != MP4NoErr) {
     MUX_ERROR("MP4WriteMovieToFile failed (err={})", err);
     return false;
   }
+#ifdef AV2_ENCRYPTION
+  if (sai_written_ && !patch_sai_offsets(output_path)) return false;
+#endif
   MUX_DEBUG("MP4WriteMovieToFile: {}", output_path);
   return true;
 }

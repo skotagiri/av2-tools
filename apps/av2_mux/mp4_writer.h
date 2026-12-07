@@ -24,6 +24,8 @@
 
 #include "av2_codec_config.h"
 #include "colr_info.h"
+#include "protection.h"
+#include "sample_encryptor.h"
 
 namespace av2_obu {
 
@@ -75,6 +77,14 @@ public:
   // Turns sample entry desc_idx into 'encv' with sinf{frma, schm, schi{tenc}}. Call after the
   // last colr/pixi/pasp for that entry and before its first add_sample().
   bool add_protection(const TrackEncryption& encryption, uint32_t desc_idx = 1);
+
+  // Turns on the CENC sample auxiliary information: every add_sample() must then pass its
+  // SampleEncryption. `track_default` is what the 'tenc' boxes carry. `protection` must outlive
+  // the writer. Must be called before the first add_sample().
+  bool set_encryption(const ProtectionStrategy& protection, const EncryptionSettings& track_default);
+
+  // Writes a 'pssh' box into the movie.
+  bool add_pssh(const PsshSpec& pssh);
 #endif
 
   // Must be called before any add_sample()
@@ -94,8 +104,11 @@ public:
   // desc_idx selects which sample entry (from add_video_track_*()/add_sample_entry())
   // this sample belongs to. Changing desc_idx from the previous call forces a
   // chunk flush first, since a chunk cannot span sample entries.
+  // `encryption` is the CENC description of the (already encrypted) sample; required after
+  // set_encryption(), ignored otherwise.
   bool add_sample(const std::vector<uint8_t>& bytes, uint32_t duration, bool is_sync,
-                  int32_t composition_offset = 0, uint32_t desc_idx = 1);
+                  int32_t composition_offset = 0, uint32_t desc_idx = 1,
+                  const SampleEncryption* encryption = nullptr);
 
   // One flush_chunk() = one MP4AddMediaSamples() call = one stsc chunk.
   bool flush_chunk();
@@ -137,6 +150,17 @@ private:
   uint32_t fragment_count_ = 0;
 
   bool attach_colr_nclx(MP4Handle entry, const ColrInfo& info);
+
+  // CENC sample auxiliary information, set up by set_encryption(). Implemented in
+  // mp4_protection.cpp.
+  const ProtectionStrategy* protection_ = nullptr;
+  EncryptionSettings track_default_;
+  std::vector<SampleEncryption> pending_encryption_;  // samples of the buffered chunk or fragment
+  std::vector<SampleEncryption> track_encryption_;    // non-fragmented: every sample so far
+  bool sai_written_ = false;
+  bool write_fragment_sai();
+  bool write_track_sai();
+  bool patch_sai_offsets(const std::string& path);
 };
 
 }  // namespace av2_obu

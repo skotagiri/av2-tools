@@ -87,8 +87,16 @@ bool Av2Muxer::package(const OBUParser& parser, const std::string& output_path) 
     encryptor_ = std::make_unique<SampleEncryptor>(*strategy_.protection,
                                                    first_sh->sequence_header());
     encryptor_desc_idx_ = sample_entries_.empty() ? 0 : sample_entries_.front().desc_idx;
-    MUX_WARN("keyspec given: samples are encrypted, but senc/saiz/saio are not written yet, so "
-             "the output cannot be decrypted");
+    EncryptionSettings track_default;
+    std::string err;
+    if (!strategy_.protection->get_default_protection(track_default, err)) {
+      MUX_ERROR("{}", err);
+      return false;
+    }
+    if (!writer_.set_encryption(*strategy_.protection, track_default)) return false;
+    for (const PsshSpec& pssh : strategy_.protection->pssh()) {
+      if (!writer_.add_pssh(pssh)) return false;
+    }
 #endif
   }
 
@@ -536,7 +544,8 @@ bool Av2Muxer::write_tu(const TemporalUnit& tu, uint32_t tu_index, int32_t compo
       MUX_ERROR("Cannot encrypt TU {}: {}", tu_index, err);
       return false;
     }
-    sample_encryption_.push_back(std::move(enc));
+    return writer_.add_sample(bytes, strategy_.default_sample_duration, tu.is_sync_sample(),
+                              composition_offset, desc_idx, &enc);
   }
 #endif
   return writer_.add_sample(bytes, strategy_.default_sample_duration, tu.is_sync_sample(),

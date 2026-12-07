@@ -149,7 +149,7 @@ TEST(SampleAuxInfo, SamplesThatDifferFromAClearDefaultGetTheirOwnGroup) {
   const auto plan = plan_sample_aux_info(p, default_settings(p, false),
                                          {sample({1}), sample({1}), sample({2}, true)}, &error);
   ASSERT_TRUE(plan.has_value()) << error;
-  EXPECT_EQ(plan->layout, SaiLayout::kV0);
+  EXPECT_EQ(plan->layout, SaiLayout::kV1Multi);  // the keys use different IV sizes
   ASSERT_EQ(plan->groups.size(), 2u);
   EXPECT_EQ(plan->group_of_sample, (std::vector<uint32_t>{1, 1, 2}));
   EXPECT_TRUE(plan->groups[0].is_protected);

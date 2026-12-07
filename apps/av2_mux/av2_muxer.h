@@ -77,11 +77,9 @@ private:
   // Maps TU index -> desc_idx, populated during setup_video_track().
   std::vector<uint32_t> tu_desc_idx_;
 
-  // Set up in package() when a keyspec is given: encrypts each sample in write_tu() and keeps the
-  // per-sample records the encryption boxes are written from.
+  // Set up in package() when a keyspec is given: encrypts each sample in write_tu().
   std::unique_ptr<SampleEncryptor> encryptor_;
   uint32_t encryptor_desc_idx_ = 0;
-  std::vector<SampleEncryption> sample_encryption_;
 
   bool use_inband_ = false;
 

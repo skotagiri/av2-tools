@@ -197,6 +197,8 @@ if(BUILD_ENCRYPTION_TOOLS)
     ${CMAKE_SOURCE_DIR}/apps/av2_mux/av2_codec_config.cpp
     ${CMAKE_SOURCE_DIR}/apps/av2_mux/mp4_writer.cpp
     ${CMAKE_SOURCE_DIR}/apps/av2_mux/mp4_protection.cpp
+    ${CMAKE_SOURCE_DIR}/apps/av2_mux/sample_aux_info.cpp
+    ${CMAKE_SOURCE_DIR}/apps/av2_mux/protection.cpp
     ${CMAKE_SOURCE_DIR}/apps/av2_mux/frame_header_helpers.cpp
     ${CMAKE_SOURCE_DIR}/apps/av2_mux/colr_info.cpp
     ${CMAKE_SOURCE_DIR}/apps/av2_mux/mux_log.cpp

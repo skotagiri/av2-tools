@@ -1,0 +1,88 @@
+diff --git a/IsoLib/libisomediafile/src/MP4Atoms.h b/IsoLib/libisomediafile/src/MP4Atoms.h
+--- a/IsoLib/libisomediafile/src/MP4Atoms.h
++++ b/IsoLib/libisomediafile/src/MP4Atoms.h
+@@ -725,6 +725,7 @@
+ typedef struct MP4SampleTableAtom
+ {
+   MP4_BASE_ATOM
++  MP4Err (*addAtom)(struct MP4SampleTableAtom *self, MP4AtomPtr atom);
+   MP4Err (*setupNew)(struct MP4SampleTableAtom *self);
+   MP4Err (*calculateDuration)(struct MP4SampleTableAtom *self, u32 *outDuration);
+   MP4Err (*setSampleEntry)(struct MP4SampleTableAtom *self, MP4AtomPtr entry);
+@@ -1521,6 +1522,7 @@
+   MP4AtomPtr tfdt;
+   MP4AtomPtr trex;
+ 
++  MP4Err (*addAtom)(struct MP4TrackFragmentAtom *self, MP4AtomPtr atom);
+   MP4Err (*mergeRuns)(struct MP4TrackFragmentAtom *self, MP4MediaAtomPtr mdia);
+   MP4Err (*calculateDataEnd)(struct MP4TrackFragmentAtom *self, u32 *outSize);
+   MP4Err (*mergeSampleAuxiliaryInformation)(struct MP4TrackFragmentAtom *self,
+@@ -1552,6 +1554,7 @@
+   MP4LinkedList sampletoGroupList;    /* sample to group maps */
+   MP4LinkedList saizList;
+   MP4LinkedList saioList;
++  MP4LinkedList sencList; /* SampleEncryptionBox */
+ } MP4TrackFragmentAtom, *MP4TrackFragmentAtomPtr;
+ 
+ enum
+diff --git a/IsoLib/libisomediafile/src/SampleTableAtom.c b/IsoLib/libisomediafile/src/SampleTableAtom.c
+--- a/IsoLib/libisomediafile/src/SampleTableAtom.c
++++ b/IsoLib/libisomediafile/src/SampleTableAtom.c
+@@ -881,6 +881,7 @@
+   self->getCurrentDataReferenceIndex = getCurrentDataReferenceIndex;
+   self->extendLastSampleDuration     = extendLastSampleDuration;
+   self->addSamples                   = addSamples;
++  self->addAtom                      = addAtom;
+   self->setupNew                     = setupNew;
+   self->setfieldsize                 = setfieldsize;
+   self->getCurrentSampleEntryIndex   = getCurrentSampleEntryIndex;
+diff --git a/IsoLib/libisomediafile/src/TrackFragmentAtom.c b/IsoLib/libisomediafile/src/TrackFragmentAtom.c
+--- a/IsoLib/libisomediafile/src/TrackFragmentAtom.c
++++ b/IsoLib/libisomediafile/src/TrackFragmentAtom.c
+@@ -35,6 +35,7 @@
+   self = (MP4TrackFragmentAtomPtr)s;
+   if(self == NULL) BAILWITHERROR(MP4BadParamErr)
+   DESTROY_ATOM_LIST_F(atomList);
++  DESTROY_ATOM_LIST_F(sencList);
+   DESTROY_ATOM_LIST_F(sampletoGroupList);
+   DESTROY_ATOM_LIST_F(groupDescriptionList);
+   (self->tfhd)->destroy((MP4AtomPtr)(self->tfhd));
+@@ -68,6 +69,9 @@
+   case MP4SampleAuxiliaryInformationOffsetsAtomType:
+     err = MP4AddListEntry(atom, self->saioList);
+     break;
++  case MP4SampleEncryptionAtomType:
++    err = MP4AddListEntry(atom, self->sencList);
++    break;
+   case MP4TrackRunAtomType:
+     err = MP4AddListEntry(atom, self->atomList);
+     break;
+@@ -367,6 +371,7 @@
+     SERIALIZE_ATOM(tfdt);
+     SERIALIZE_ATOM_LIST(saizList);
+     SERIALIZE_ATOM_LIST(saioList);
++    SERIALIZE_ATOM_LIST(sencList);
+ 
+     SERIALIZE_ATOM_LIST(atomList);
+     SERIALIZE_ATOM_LIST(groupDescriptionList);
+@@ -455,6 +460,7 @@
+     ADD_ATOM_SIZE(tfdt);
+     ADD_ATOM_LIST_SIZE(saizList);
+     ADD_ATOM_LIST_SIZE(saioList);
++    ADD_ATOM_LIST_SIZE(sencList);
+     ADD_ATOM_LIST_SIZE(atomList);
+     ADD_ATOM_LIST_SIZE(groupDescriptionList);
+     ADD_ATOM_LIST_SIZE(sampletoGroupList);
+@@ -1023,9 +1029,12 @@
+   self->setSampleDependency = setSampleDependency;
+ 
+   self->useSignedCompositionTimeOffsets         = 0;
++  self->addAtom                                 = addAtom;
+   self->mergeSampleAuxiliaryInformation         = mergeSampleAuxiliaryInformation;
+   self->getSampleAuxiliaryInfoFromTrackFragment = getSampleAuxiliaryInfoFromTrackFragment;
+ 
++  err = MP4MakeLinkedList(&self->sencList);
++  if(err) goto bail;
+   err = MP4MakeLinkedList(&self->saizList);
+   if(err) goto bail;
+   err = MP4MakeLinkedList(&self->saioList);

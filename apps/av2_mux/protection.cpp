@@ -51,6 +51,23 @@ Bytes16 parse_hex16(const json& j, const std::string& field) {
   return out;
 }
 
+std::vector<uint8_t> parse_hex_bytes(const json& j, const char* name) {
+  if (!j.is_string()) throw ParseError(std::string(name) + " must be a hex string");
+  const std::string s = j.get<std::string>();
+  if (s.size() % 2 != 0) throw ParseError(std::string(name) + " must have an even number of digits");
+  std::vector<uint8_t> out;
+  for (size_t i = 0; i < s.size(); i += 2) {
+    try {
+      size_t used = 0;
+      out.push_back(static_cast<uint8_t>(std::stoul(s.substr(i, 2), &used, 16)));
+      if (used != 2) throw std::invalid_argument("");
+    } catch (const std::exception&) {
+      throw ParseError(std::string(name) + " is not hex");
+    }
+  }
+  return out;
+}
+
 std::optional<uint8_t> opt_layer(const json& j, const char* name) {
   auto it = j.find(name);
   if (it == j.end()) return std::nullopt;
@@ -69,6 +86,7 @@ std::string quad_str(uint8_t x, uint8_t m, uint8_t t, uint8_t tg) {
 std::optional<std::string> ProtectionStrategy::parse_specification(const std::string& spec_path) {
   keys_.clear();
   rules_.clear();
+  pssh_.clear();
   try {
     std::ifstream f(spec_path);
     if (!f) throw ParseError("cannot open keyspec '" + spec_path + "'");
@@ -143,13 +161,30 @@ std::optional<std::string> ProtectionStrategy::parse_specification(const std::st
           throw ParseError("duplicate layer_key_association pattern");
       rules_.push_back(r);
     }
+
+    if (doc.contains("pssh")) {
+      if (!doc["pssh"].is_array()) throw ParseError("'pssh' must be an array");
+      for (const json& jp : doc["pssh"]) {
+        PsshSpec p;
+        if (!jp.contains("system_id")) throw ParseError("pssh entry needs system_id");
+        p.system_id = parse_hex16(jp["system_id"], "system_id");
+        if (jp.contains("kids")) {
+          if (!jp["kids"].is_array()) throw ParseError("pssh kids must be an array");
+          for (const json& jk : jp["kids"]) p.kids.push_back(parse_hex16(jk, "pssh kid"));
+        }
+        if (jp.contains("data")) p.data = parse_hex_bytes(jp["data"], "pssh data");
+        pssh_.push_back(std::move(p));
+      }
+    }
   } catch (const json::exception& e) {
     keys_.clear();
     rules_.clear();
+    pssh_.clear();
     return std::string("keyspec JSON error: ") + e.what();
   } catch (const ParseError& e) {
     keys_.clear();
     rules_.clear();
+    pssh_.clear();
     return std::string("keyspec error: ") + e.what();
   }
   return std::nullopt;

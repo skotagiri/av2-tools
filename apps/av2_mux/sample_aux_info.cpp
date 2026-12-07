@@ -61,7 +61,13 @@ std::optional<SaiPlan> plan_sample_aux_info(const ProtectionStrategy& protection
     large |= samples[i].subsamples.size() > kMaxV0Subsamples;
   }
 
-  const bool multi_layout = any_multi || large;
+  // One senc box codes a single IV size, so keys with different IV sizes need the multi layout.
+  std::set<uint8_t> iv_sizes;
+  for (size_t i = 0; i < n; ++i) {
+    if (!keys[i].empty())
+      iv_sizes.insert(protection.key_at(keys[i][0]).per_sample_iv_size);
+  }
+  const bool multi_layout = any_multi || large || iv_sizes.size() > 1;
   if (multi_layout) {
     plan.layout = SaiLayout::kV1Multi;
   } else if (any_unprotected) {
