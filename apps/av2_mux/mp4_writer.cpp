@@ -137,9 +137,9 @@ bool Mp4Writer::add_video_track_inband(uint32_t timescale, uint16_t width, uint1
 
   MP4GenericAtom av2c_atom = nullptr;
   err = MP4NewForeignAtom(&av2c_atom, kAtomTypeAv2c, av2c_payload);
+  MP4DisposeHandle(av2c_payload);  // MP4NewForeignAtom copies the payload
   if (err != MP4NoErr || !av2c_atom) {
     MUX_ERROR("MP4NewForeignAtom('av2c') failed (err={})", err);
-    MP4DisposeHandle(av2c_payload);
     return false;
   }
 
@@ -194,9 +194,9 @@ bool Mp4Writer::attach_colr_nclx(MP4Handle entry, const ColrInfo& info) {
 
   MP4GenericAtom atom = nullptr;
   MP4Err err = MP4NewForeignAtom(&atom, kAtomTypeColr, h);
+  MP4DisposeHandle(h);  // MP4NewForeignAtom copies the payload
   if (err != MP4NoErr || !atom) {
     MUX_ERROR("MP4NewForeignAtom('colr') failed (err={})", err);
-    MP4DisposeHandle(h);
     return false;
   }
 
@@ -236,9 +236,9 @@ uint32_t Mp4Writer::add_sample_entry(const OutOfBandAV2CodecConfigurationBox& av
 
   MP4GenericAtom av2c_atom = nullptr;
   MP4Err err = MP4NewForeignAtom(&av2c_atom, kAtomTypeAv2C, av2c_payload);
+  MP4DisposeHandle(av2c_payload);  // MP4NewForeignAtom copies the payload
   if (err != MP4NoErr || !av2c_atom) {
     MUX_ERROR("MP4NewForeignAtom('av2C') failed (err={})", err);
-    MP4DisposeHandle(av2c_payload);
     return 0;
   }
 
@@ -292,9 +292,9 @@ bool Mp4Writer::add_pixi(const PixiBox& pixi, uint32_t desc_idx) {
 
   MP4GenericAtom atom = nullptr;
   MP4Err err = MP4NewForeignAtom(&atom, kAtomTypePixi, h);
+  MP4DisposeHandle(h);  // MP4NewForeignAtom copies the payload
   if (err != MP4NoErr || !atom) {
     MUX_ERROR("MP4NewForeignAtom('pixi') failed (err={})", err);
-    MP4DisposeHandle(h);
     return false;
   }
 
@@ -331,9 +331,9 @@ bool Mp4Writer::add_pasp(uint32_t h_spacing, uint32_t v_spacing, uint32_t desc_i
 
   MP4GenericAtom atom = nullptr;
   MP4Err err = MP4NewForeignAtom(&atom, kAtomTypePasp, h);
+  MP4DisposeHandle(h);  // MP4NewForeignAtom copies the payload
   if (err != MP4NoErr || !atom) {
     MUX_ERROR("MP4NewForeignAtom('pasp') failed (err={})", err);
-    MP4DisposeHandle(h);
     return false;
   }
 
@@ -348,8 +348,13 @@ bool Mp4Writer::add_pasp(uint32_t h_spacing, uint32_t v_spacing, uint32_t desc_i
 }
 
 bool Mp4Writer::add_sample(const std::vector<uint8_t>& bytes, uint32_t duration, bool is_sync,
-                           int32_t composition_offset, uint32_t desc_idx) {
+                           int32_t composition_offset, uint32_t desc_idx,
+                           const SampleEncryption* encryption) {
   if (!media_ || sample_entries_.find(desc_idx) == sample_entries_.end()) return false;
+  if (protection_ && !encryption) {
+    MUX_ERROR("add_sample() needs the SampleEncryption of a protected track");
+    return false;
+  }
 
   if (fragmented_) {
     if (!pending_sizes_.empty() &&
@@ -362,6 +367,7 @@ bool Mp4Writer::add_sample(const std::vector<uint8_t>& bytes, uint32_t duration,
   }
   current_desc_idx_ = desc_idx;
 
+  if (protection_) pending_encryption_.push_back(*encryption);
   pending_sizes_.push_back(static_cast<uint32_t>(bytes.size()));
   pending_data_.insert(pending_data_.end(), bytes.begin(), bytes.end());
   pending_durations_.push_back(duration);
@@ -497,6 +503,14 @@ bool Mp4Writer::flush_chunk() {
   }
 
   entries_attached_.insert(current_desc_idx_);
+#ifdef AV2_ENCRYPTION
+  if (protection_) {
+    for (const SampleEncryption& e : pending_encryption_) {
+      if (!add_sample_encryption(e)) return false;
+    }
+    pending_encryption_.clear();
+  }
+#endif
   pending_data_.clear();
   pending_sizes_.clear();
   pending_durations_.clear();

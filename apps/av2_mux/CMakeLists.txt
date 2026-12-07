@@ -20,8 +20,14 @@ target_include_directories(av2_mux_impl
 target_link_libraries(av2_mux_impl
   PUBLIC
     av2_obu       # Brings spdlog and nlohmann_json transitively
+    av2_cenc      # keyspec, and with BUILD_ENCRYPTION_TOOLS the cbcs cipher and span builder
     libisomediafile   # ISOBMFF reference SW from MPEG
 )
+
+if(BUILD_ENCRYPTION_TOOLS)
+  target_sources(av2_mux_impl PRIVATE mp4_protection.cpp)
+  target_compile_definitions(av2_mux_impl PUBLIC AV2_ENCRYPTION=1)
+endif()
 
 set_property(TARGET av2_mux_impl PROPERTY CXX_STANDARD 17)
 set_property(TARGET av2_mux_impl PROPERTY CXX_STANDARD_REQUIRED ON)
