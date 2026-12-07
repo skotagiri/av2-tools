@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <fstream>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -162,6 +163,115 @@ TEST(SampleEncryptor, ClearRulesLeaveTheSampleAlone) {
   EXPECT_EQ(sample, original);
   for (const Subsample& s : se.subsamples)
     EXPECT_EQ(s.bytes_of_protected_data, 0u);
+}
+
+// Two keys, three associations: 0 -> K1, 1 -> K2, 2 -> clear. `rotation` is the key_rotation array.
+std::string rotation_keyspec(const std::string& rotation) {
+  const std::string kid2 = "00000000000000000000000000000202";
+  auto assoc = [](int id, const std::string& rule) {
+    return "{\"id\":" + std::to_string(id) + ",\"rules\":[" + rule + "]}";
+  };
+  return std::string("{\"scheme\":\"cbcs\",\"keys\":[{\"kid\":\"") + kKid + "\",\"cek\":\"" + kCek +
+         "\"," + kConstantIv + "},{\"kid\":\"" + kid2 +
+         "\",\"cek\":\"101112131415161718191a1b1c1d1e1f\"," + kConstantIv +
+         "}],\"layer_key_associations\":[" + assoc(0, kProtectAll) + "," +
+         assoc(1, "{\"protected\":true,\"kid\":\"" + kid2 + "\"}") + "," +
+         assoc(2, "{\"protected\":false}") + "],\"key_rotation\":" + rotation + "}";
+}
+
+std::optional<std::string> parse_error(const std::string& json) {
+  const std::string path = testing::TempDir() + "sample_encryptor_rotation.json";
+  std::ofstream(path) << json;
+  ProtectionStrategy p;
+  return p.parse_specification(path);
+}
+
+std::string range(const std::string& from, const std::string& to, int id) {
+  return "{\"samples\":{\"from\":" + from + (to.empty() ? "" : ",\"to\":" + to) +
+         "},\"layer_key_association_id\":" + std::to_string(id) + "}";
+}
+
+TEST(SampleEncryptor, KeyRotationFollowsTheSampleIndex) {
+  const ProtectionStrategy p = load(rotation_keyspec(
+    "[" + range("0", "0", 0) + "," + range("1", "1", 1) + "," + range("2", "", 2) + "]"));
+  SampleEncryptor enc(p, sequence());
+  size_t tile_off = 0;
+  const std::vector<uint8_t> original = key_frame_sample(40, &tile_off);
+  std::vector<std::vector<uint8_t>> out;
+  std::vector<uint32_t> keys;
+  for (int i = 0; i < 3; ++i) {
+    std::vector<uint8_t> sample = original;
+    SampleEncryption se;
+    std::string error;
+    ASSERT_TRUE(enc.encrypt(sample, se, &error)) << error;
+    keys.push_back(se.subsamples.empty() ? 0 : se.subsamples[0].key_index);
+    out.push_back(sample);
+  }
+  EXPECT_NE(out[0], original);
+  EXPECT_NE(out[1], original);
+  EXPECT_NE(out[0], out[1]);  // different keys, same plaintext
+  EXPECT_EQ(out[2], original);
+  EXPECT_EQ(keys[0], 1u);
+  EXPECT_EQ(keys[1], 2u);
+  EXPECT_EQ(keys[2], 0u);
+}
+
+TEST(SampleEncryptor, OneAssociationNeedsNoRotationBlockButSeveralDo) {
+  const std::string one =
+    "{\"scheme\":\"cbcs\",\"keys\":[{\"kid\":\"" + std::string(kKid) + "\",\"cek\":\"" + kCek +
+    "\"," + kConstantIv + "}],\"layer_key_associations\":[{\"id\":5,\"rules\":[" + kProtectAll +
+    "]}]}";
+  EXPECT_FALSE(parse_error(one).has_value());
+
+  const std::string two_no_rotation = rotation_keyspec("[]");
+  const auto err = parse_error(two_no_rotation);
+  ASSERT_TRUE(err.has_value());  // an empty block is not a rotation
+  EXPECT_NE(err->find("non-empty"), std::string::npos) << *err;
+}
+
+TEST(SampleEncryptor, RotationBlockIsValidated) {
+  auto bad = [](const std::string& rotation, const char* what) {
+    const auto err = parse_error(rotation_keyspec(rotation));
+    ASSERT_TRUE(err.has_value()) << what;
+    EXPECT_NE(err->find(what), std::string::npos) << *err;
+  };
+  bad("[" + range("1", "", 0) + "]", "contiguous");                                   // not from 0
+  bad("[" + range("0", "4", 0) + "," + range("6", "", 1) + "]", "contiguous");        // gap
+  bad("[" + range("0", "4", 0) + "," + range("4", "", 1) + "]", "contiguous");        // overlap
+  bad("[" + range("0", "", 0) + "," + range("5", "", 1) + "]", "only the last");      // open middle
+  bad("[" + range("5", "2", 0) + "]", "below samples.from");
+  bad("[" + range("0", "", 7) + "]", "unknown layer_key_association_id");
+  const std::string dup =
+    "{\"scheme\":\"cbcs\",\"keys\":[{\"kid\":\"" + std::string(kKid) + "\",\"cek\":\"" + kCek +
+    "\"," + kConstantIv + "}],\"layer_key_associations\":[{\"id\":0,\"rules\":[" + kProtectAll +
+    "]},{\"id\":0,\"rules\":[" + kProtectAll + "]}]}";
+  const auto err = parse_error(dup);
+  ASSERT_TRUE(err.has_value());
+  EXPECT_NE(err->find("duplicate association id"), std::string::npos) << *err;
+}
+
+TEST(SampleEncryptor, LegacyAndNewFormsAreExclusive) {
+  const std::string both =
+    "{\"scheme\":\"cbcs\",\"keys\":[{\"kid\":\"" + std::string(kKid) + "\",\"cek\":\"" + kCek +
+    "\"," + kConstantIv + "}],\"layer_key_association\":[" + kProtectAll +
+    "],\"layer_key_associations\":[{\"id\":0,\"rules\":[" + kProtectAll + "]}]}";
+  EXPECT_TRUE(parse_error(both).has_value());
+  const std::string legacy_rotation = keyspec(kConstantIv, kProtectAll);
+  EXPECT_FALSE(parse_error(legacy_rotation).has_value());
+}
+
+TEST(SampleEncryptor, SamplePastTheLastBoundedRangeFails) {
+  const ProtectionStrategy p = load(rotation_keyspec("[" + range("0", "0", 0) + "]"));
+  SampleEncryptor enc(p, sequence());
+  size_t tile_off = 0;
+  std::string error;
+  for (int i = 0; i < 2; ++i) {
+    std::vector<uint8_t> sample = key_frame_sample(40, &tile_off);
+    SampleEncryption se;
+    const bool ok = enc.encrypt(sample, se, &error);
+    EXPECT_EQ(ok, i == 0);
+  }
+  EXPECT_NE(error.find("no key_rotation range covers sample 1"), std::string::npos) << error;
 }
 
 TEST(SampleEncryptor, FailsWhenNoRuleMatchesTheLayer) {

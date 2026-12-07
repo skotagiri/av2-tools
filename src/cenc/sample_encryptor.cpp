@@ -28,12 +28,12 @@ void increment(AesBlock& iv) {
 
 SampleEncryptor::SampleEncryptor(const ProtectionStrategy& protection, const AV2SequenceHeader& sh)
   : protection_(protection),
-    spans_(sh, [&protection](uint32_t x, uint32_t m, uint32_t t, uint32_t tg,
-                             std::optional<uint32_t>& key_index, std::string& error) {
+    spans_(sh, [this, &protection](uint32_t x, uint32_t m, uint32_t t, uint32_t tg,
+                                   std::optional<uint32_t>& key_index, std::string& error) {
       EncryptionSettings settings;
-      if (!protection.get_protection_info(static_cast<uint8_t>(x), static_cast<uint8_t>(m),
-                                          static_cast<uint8_t>(t), static_cast<uint8_t>(tg),
-                                          settings, error))
+      if (!protection.get_protection_info(sample_index_, static_cast<uint8_t>(x),
+                                          static_cast<uint8_t>(m), static_cast<uint8_t>(t),
+                                          static_cast<uint8_t>(tg), settings, error))
         return false;
       if (settings.is_protected)
         key_index = static_cast<uint32_t>(protection.key_index(settings.key)) + 1;
@@ -47,7 +47,9 @@ bool SampleEncryptor::encrypt(std::vector<uint8_t>& sample, SampleEncryption& ou
                               std::string* error) {
   out = SampleEncryption{};
   std::vector<ObuSpan> spans;
-  if (!spans_.build(sample, spans, error))
+  const bool built = spans_.build(sample, spans, error);
+  ++sample_index_;  // the key period follows the samples written, whether or not this one is clear
+  if (!built)
     return false;
   auto subsamples = map_subsamples_cbcs(spans, error);
   if (!subsamples)

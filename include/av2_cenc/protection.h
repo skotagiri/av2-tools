@@ -50,6 +50,20 @@ struct LayerRule {
   uint8_t specificity = 0;
 };
 
+// One layer-to-key association: the rules that apply while it is selected.
+struct Association {
+  uint32_t id = 0;
+  std::vector<LayerRule> rules;
+};
+
+// Samples [from, to] (0-based, inclusive; `to` unset means to the end) use association `assoc`
+// (an index into the associations).
+struct RotationRange {
+  uint64_t from = 0;
+  std::optional<uint64_t> to;
+  size_t assoc = 0;
+};
+
 struct EncryptionSettings {
   bool is_protected = false;
   const Key* key = nullptr;  // owned by ProtectionStrategy; null when clear
@@ -60,12 +74,14 @@ class ProtectionStrategy {
   // Returns an error message, or nullopt on success.
   std::optional<std::string> parse_specification(const std::string& spec_path);
 
-  // Mux side: best (specificity, then x>m>t>tg) rule for the quad. False with err set if none match.
-  bool get_protection_info(uint8_t xlayer_id, uint8_t mlayer_id, uint8_t tlayer_id,
-                           uint8_t tile_group_idx, EncryptionSettings& out,
+  // Mux side: the association covering `sample_index`, then its best (specificity, then
+  // x>m>t>tg) rule for the quad. False with err set if no range or rule matches.
+  bool get_protection_info(uint64_t sample_index, uint8_t xlayer_id, uint8_t mlayer_id,
+                           uint8_t tlayer_id, uint8_t tile_group_idx, EncryptionSettings& out,
                            std::string& err) const;
 
-  // Entry-level default (tenc): the rule with no layer fields. False with err set if absent.
+  // Entry-level default (tenc): the rule with no layer fields in the association that covers
+  // sample 0. False with err set if absent.
   bool get_default_protection(EncryptionSettings& out, std::string& err) const;
 
   // Demux side: key lookup by KID read from the container.
@@ -83,7 +99,8 @@ class ProtectionStrategy {
 
  private:
   std::vector<Key> keys_;
-  std::vector<LayerRule> rules_;
+  std::vector<Association> associations_;
+  std::vector<RotationRange> rotation_;  // contiguous from sample 0; never empty once parsed
   std::vector<PsshSpec> pssh_;
   uint8_t crypt_ = 1;
   uint8_t skip_ = 9;
