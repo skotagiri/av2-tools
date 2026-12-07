@@ -152,6 +152,35 @@ if(BUILD_CONTAINER_TOOLS)
 
   add_test(NAME AV2ISOBMFFTests COMMAND test_av2_isobmff)
 
+  if(BUILD_ENCRYPTION_TOOLS)
+    # Real-stream cbcs validation; skipped unless AV2_CONTENT_DIR points at the streams.
+    add_executable(test_cenc_content
+      core/test_cenc_content.cpp
+      ${CMAKE_SOURCE_DIR}/apps/av2_mux/av2_codec_config.cpp
+      ${CMAKE_SOURCE_DIR}/apps/av2_mux/av2_muxer.cpp
+      ${CMAKE_SOURCE_DIR}/apps/av2_mux/mp4_writer.cpp
+      ${CMAKE_SOURCE_DIR}/apps/av2_mux/mp4_protection.cpp
+      ${CMAKE_SOURCE_DIR}/apps/av2_mux/mux_strategy.cpp
+      ${CMAKE_SOURCE_DIR}/apps/av2_mux/display_order_lifter.cpp
+      ${CMAKE_SOURCE_DIR}/apps/av2_mux/frame_header_helpers.cpp
+      ${CMAKE_SOURCE_DIR}/apps/av2_mux/colr_info.cpp
+      ${CMAKE_SOURCE_DIR}/apps/av2_mux/mux_log.cpp
+      ${CMAKE_SOURCE_DIR}/apps/av2_mux/ref_frame_buffer.cpp
+    )
+    target_link_libraries(test_cenc_content
+      PRIVATE av2_demuxer av2_cenc av2_obu libisomediafile gtest_main gtest)
+    target_include_directories(test_cenc_content
+      PRIVATE
+        ${CMAKE_SOURCE_DIR}/src
+        ${CMAKE_SOURCE_DIR}/include
+        ${CMAKE_SOURCE_DIR}/apps/av2_mux
+    )
+    target_compile_definitions(test_cenc_content PRIVATE AV2_ENCRYPTION=1)
+    set_property(TARGET test_cenc_content PROPERTY CXX_STANDARD 17)
+    set_property(TARGET test_cenc_content PROPERTY CXX_STANDARD_REQUIRED ON)
+    add_test(NAME CencContentTests COMMAND test_cenc_content)
+  endif()
+
   set_property(TARGET test_av2_isobmff PROPERTY CXX_STANDARD 17)
   set_property(TARGET test_av2_isobmff PROPERTY CXX_STANDARD_REQUIRED ON)
 
