@@ -33,8 +33,7 @@ bool read_leb128(const std::vector<uint8_t>& data, size_t& pos, uint64_t& value)
 // OBUs whose parse state the layout parser does not track. Passing one would leave the
 // reference state wrong for every later frame.
 bool changes_untracked_state(OBUType t) {
-  return is_tip_frame(t) || t == OBUType::BRIDGE_FRAME || t == OBUType::SWITCH ||
-         t == OBUType::RAS_FRAME;
+  return t == OBUType::BRIDGE_FRAME || t == OBUType::SWITCH || t == OBUType::RAS_FRAME;
 }
 
 // The OBUs the spec marks as not layer-specific.
@@ -56,6 +55,14 @@ bool is_layer_specific(OBUType t) {
 }
 
 }  // namespace
+
+void SampleSpanBuilder::set_sequence_header(uint32_t xlayer_id, const AV2SequenceHeader& sh) {
+  auto it = layers_.find(xlayer_id);
+  if (it == layers_.end())
+    layers_.emplace(xlayer_id, XLayerState{TileGroupParser(sh), 0});
+  else
+    it->second.parser.set_sequence_header(sh);
+}
 
 bool SampleSpanBuilder::build(const std::vector<uint8_t>& sample, std::vector<ObuSpan>& spans,
                               std::string* error) {
@@ -108,20 +115,31 @@ bool SampleSpanBuilder::build(const std::vector<uint8_t>& sample, std::vector<Ob
         BitstreamReader br(payload);
         if (!sh.parse(br))
           return fail("sequence header not parsable");
-        parser_.set_sequence_header(sh);
+        set_sequence_header(xlayer, sh);
       } catch (const std::exception& e) {
         if (error)
           *error = e.what();
         return false;
       }
     } else if (changes_untracked_state(type)) {
-      return fail("switch, bridge and TIP frames are not supported");
-    } else if (is_tile_group(type)) {
+      return fail("switch, bridge and RAS frames are not supported");
+    } else if (is_tip_frame(type) || is_tile_group(type)) {
+      auto layer = layers_.find(xlayer);
+      if (layer == layers_.end())
+        return fail("no sequence header for the extended layer");
+      XLayerState& state = layer->second;
+      if (is_tip_frame(type)) {
+        if (!state.parser.parse_tip(payload, type, FrameHeaderContext{mlayer, tlayer}, error))
+          return false;
+        spans.push_back(std::move(span));
+        pos += static_cast<size_t>(obu_size);
+        continue;
+      }
       TileGroupLayout tg;
-      if (!parser_.parse(payload, type, FrameHeaderContext{mlayer, tlayer}, tg, error))
+      if (!state.parser.parse(payload, type, FrameHeaderContext{mlayer, tlayer}, tg, error))
         return false;
-      const uint32_t tg_idx = tg.is_first_tile_group ? 0 : tile_group_idx_ + 1;
-      tile_group_idx_ = tg_idx;
+      const uint32_t tg_idx = tg.is_first_tile_group ? 0 : state.tile_group_idx + 1;
+      state.tile_group_idx = tg_idx;
       std::optional<uint32_t> key = 1;
       if (key_policy_) {
         std::string policy_error;

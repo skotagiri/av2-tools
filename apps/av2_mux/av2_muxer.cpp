@@ -87,6 +87,7 @@ bool Av2Muxer::package(const OBUParser& parser, const std::string& output_path) 
     encryptor_ = std::make_unique<SampleEncryptor>(*strategy_.protection,
                                                    first_sh->sequence_header());
     encryptor_desc_idx_ = sample_entries_.empty() ? 0 : sample_entries_.front().desc_idx;
+    load_encryptor_headers(encryptor_desc_idx_);
     EncryptionSettings track_default;
     std::string err;
     if (!strategy_.protection->get_default_protection(track_default, err)) {
@@ -525,6 +526,19 @@ bool Av2Muxer::check_doh_lifter_supported(const OBUParser& parser) {
   return true;
 }
 
+#ifdef AV2_ENCRYPTION
+void Av2Muxer::load_encryptor_headers(uint32_t desc_idx) {
+  for (const SampleEntryRecord& e : sample_entries_) {
+    if (e.desc_idx != desc_idx) continue;
+    for (const auto& c : e.av2c.config_obus) {
+      if (c.obu_type != OBUType::SEQUENCE_HEADER) continue;
+      if (const auto* sh = dynamic_cast<const SequenceHeaderOBU*>(c.obu))
+        encryptor_->set_sequence_header(c.xlayer_id, sh->sequence_header());
+    }
+  }
+}
+#endif
+
 bool Av2Muxer::write_tu(const TemporalUnit& tu, uint32_t tu_index, int32_t composition_offset) {
   std::vector<uint8_t> bytes;
   if (!assemble_sample_bytes(tu, bytes)) return false;
@@ -533,9 +547,7 @@ bool Av2Muxer::write_tu(const TemporalUnit& tu, uint32_t tu_index, int32_t compo
   if (encryptor_) {
     // Out-of-band sequence headers are not in the samples; in-band ones update the encryptor.
     if (!use_inband_ && desc_idx != encryptor_desc_idx_) {
-      for (const SampleEntryRecord& e : sample_entries_) {
-        if (e.desc_idx == desc_idx) encryptor_->set_sequence_header(e.sh);
-      }
+      load_encryptor_headers(desc_idx);
       encryptor_desc_idx_ = desc_idx;
     }
     SampleEncryption enc;

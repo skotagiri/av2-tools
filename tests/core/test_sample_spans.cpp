@@ -134,6 +134,33 @@ TEST(SampleSpans, LayersGetTheirOwnKeyFromThePolicy) {
   EXPECT_EQ(spans[1].protected_ranges[0].len, 6u);
 }
 
+TEST(SampleSpans, EachExtendedLayerNeedsItsOwnSequenceHeader) {
+  size_t header_bytes = 0;
+  std::vector<uint8_t> sample;
+  append_obu(sample, static_cast<uint8_t>(OBUType::CLK), clk_payload(8, &header_bytes), true, 0, 0);
+  append_obu(sample, static_cast<uint8_t>(OBUType::CLK), clk_payload(6, &header_bytes), true, 0, 1);
+
+  std::vector<uint32_t> tile_group_idx_of_xlayer(2, 99);
+  SampleSpanBuilder builder(sequence(), [&](uint32_t xlayer, uint32_t, uint32_t, uint32_t tg,
+                                            std::optional<uint32_t>& key, std::string&) {
+    tile_group_idx_of_xlayer[xlayer] = tg;
+    key = xlayer + 1;
+    return true;
+  });
+  std::vector<ObuSpan> spans;
+  std::string error;
+  EXPECT_FALSE(builder.build(sample, spans, &error));  // xlayer 1 has no sequence header yet
+  EXPECT_NE(error.find("sequence header"), std::string::npos) << error;
+
+  SampleSpanBuilder both(sequence(), nullptr);
+  both.set_sequence_header(1, sequence());
+  spans.clear();
+  ASSERT_TRUE(both.build(sample, spans, &error)) << error;
+  ASSERT_EQ(spans.size(), 2u);
+  EXPECT_EQ(spans[0].layer, pack_layer(0, 0));
+  EXPECT_EQ(spans[1].layer, pack_layer(1, 0));
+}
+
 TEST(SampleSpans, RejectsBrokenFramingAndUntrackedFrames) {
   SampleSpanBuilder builder(sequence());
   std::vector<ObuSpan> spans;

@@ -42,6 +42,9 @@ public:
   SampleEncryptor(const ProtectionStrategy& protection, const AV2SequenceHeader& sh);
 
   void set_sequence_header(const AV2SequenceHeader& sh) { spans_.set_sequence_header(sh); }
+  void set_sequence_header(uint32_t xlayer_id, const AV2SequenceHeader& sh) {
+    spans_.set_sequence_header(xlayer_id, sh);
+  }
 
   // Encrypts `sample` and fills `out`. Returns false, with `error` set, if the sample cannot be
   // followed or a key does not fit the cbcs scheme.
