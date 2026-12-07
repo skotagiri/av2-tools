@@ -269,6 +269,23 @@ if(BUILD_CONTAINER_TOOLS)
   # Make libisomedia available
   FetchContent_MakeAvailable(libisomedia)
 
+  # Library (MP4 -> AV2 bitstream, with CENC decryption)
+  add_library(av2_demuxer STATIC src/demux/av2_demuxer.cpp)
+  target_include_directories(av2_demuxer
+    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
+    PRIVATE ${libisomedia_SOURCE_DIR}/IsoLib/libisomediafile/src
+  )
+  target_link_libraries(av2_demuxer PUBLIC av2_cenc av2_obu PRIVATE libisomediafile)
+  target_compile_features(av2_demuxer PUBLIC cxx_std_17)
+  if(BUILD_ENCRYPTION_TOOLS)
+    target_sources(av2_demuxer PRIVATE src/demux/cenc_track.cpp)
+    target_compile_definitions(av2_demuxer PRIVATE AV2_ENCRYPTION=1)
+  endif()
+  target_compile_options(av2_demuxer PRIVATE
+    $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic>
+    $<$<CXX_COMPILER_ID:MSVC>:/W4>
+  )
+
   add_subdirectory(apps/av2_mux)
   add_subdirectory(apps/av2_demux)
 else()

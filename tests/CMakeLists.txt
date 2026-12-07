@@ -124,11 +124,12 @@ if(BUILD_CONTAINER_TOOLS)
     ${CMAKE_SOURCE_DIR}/apps/av2_mux/colr_info.cpp
     ${CMAKE_SOURCE_DIR}/apps/av2_mux/mux_log.cpp
     ${CMAKE_SOURCE_DIR}/apps/av2_mux/ref_frame_buffer.cpp
-    ${CMAKE_SOURCE_DIR}/apps/av2_demux/av2_demuxer.cpp
   )
 
   target_link_libraries(test_av2_isobmff
     PRIVATE
+      av2_demuxer
+      av2_cenc
       av2_obu
       libisomediafile
       gtest_main
@@ -140,14 +141,12 @@ if(BUILD_CONTAINER_TOOLS)
       ${CMAKE_SOURCE_DIR}/src
       ${CMAKE_SOURCE_DIR}/include
       ${CMAKE_SOURCE_DIR}/apps/av2_mux
-      ${CMAKE_SOURCE_DIR}/apps/av2_demux
   )
 
   if(BUILD_ENCRYPTION_TOOLS)
     target_sources(test_av2_isobmff PRIVATE
       ${CMAKE_SOURCE_DIR}/apps/av2_mux/mp4_protection.cpp
     )
-    target_link_libraries(test_av2_isobmff PRIVATE av2_cenc)
     target_compile_definitions(test_av2_isobmff PRIVATE AV2_ENCRYPTION=1)
   endif()
 

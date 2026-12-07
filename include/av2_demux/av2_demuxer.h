@@ -14,13 +14,23 @@
 #include <cstdint>
 #include <string>
 
+#include <av2_cenc/protection.h>
+
 namespace av2_obu {
 
-// Av2Demuxer reads an MP4/ISOBMFF file containing an AV2 video track and reconstructs the AV2 elementary bitstream:
-// TDs are stripped on the way in by av2_mux, so we re-prepend TD at every sample boundary
+// Av2Demuxer reads an MP4/ISOBMFF file containing an AV2 video track and reconstructs the AV2
+// elementary bitstream: TDs are stripped on the way in by av2_mux, so we re-prepend TD at every
+// sample boundary
 class Av2Demuxer {
- public:
+public:
+  // Keys for 'encv' (cbcs) tracks; without them an encrypted track is an error. `keys` must
+  // outlive the demuxer.
+  void set_keys(const ProtectionStrategy* keys) { keys_ = keys; }
+
   bool demux(const std::string& input_mp4, const std::string& output_obu);
+
+private:
+  const ProtectionStrategy* keys_ = nullptr;
 };
 
 }  // namespace av2_obu

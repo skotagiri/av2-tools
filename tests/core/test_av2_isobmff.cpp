@@ -29,7 +29,7 @@
 #include <av2_obu/obus/sequence_header_obu.h>
 
 #include "av2_codec_config.h"
-#include "av2_demuxer.h"
+#include <av2_demux/av2_demuxer.h>
 #include "av2_muxer.h"
 #include "colr_info.h"
 #include "frame_header_helpers.h"
@@ -1636,6 +1636,96 @@ TEST(AV2ISOBMFFTest, KeyspecPsshBoxesAreWrittenToTheMovie) {
   EXPECT_EQ(enc[pssh[0] + 28 + 15], 0x01);
   EXPECT_EQ(be32(enc, pssh[0] + 44), 2u);  // DataSize
   EXPECT_EQ(enc[pssh[0] + 48], 0xca);
+}
+
+// Muxes `stream` (encrypted when `keys` is set), demuxes the mp4 with `demux_keys` and returns the
+// bitstream; empty on failure.
+std::vector<uint8_t> demux_bytes(const std::vector<uint8_t>& mp4,
+                                 const ProtectionStrategy* demux_keys, const std::string& name) {
+  const std::string in_mp4 = name + ".mp4";
+  const std::string out_obu = name + ".obu";
+  write_bytes_to_file(in_mp4, mp4);
+  Av2Demuxer demuxer;
+  demuxer.set_keys(demux_keys);
+  std::vector<uint8_t> bytes;
+  if (demuxer.demux(in_mp4, out_obu))
+    bytes = read_bytes_from_file(out_obu);
+  std::remove(in_mp4.c_str());
+  std::remove(out_obu.c_str());
+  return bytes;
+}
+
+TEST(AV2ISOBMFFTest, DemuxDecryptsWhatTheMuxerEncrypted) {
+  const auto stream = single_cvs_stream();
+  const auto clear = demux_bytes(
+    mux_with_keyspec(stream, std::nullopt, false, "test_rt_clear"), nullptr, "test_rt_clear_out");
+  ASSERT_FALSE(clear.empty());
+
+  for (const bool inband : {false, true}) {
+    for (const bool fragmented : {false, true}) {
+      const std::string name = std::string("test_rt_") + (inband ? "ib" : "oob") +
+                               (fragmented ? "_frag" : "_flat");
+      auto ks = keyspec_from_json(kConstIvKeyspec, name + "_ks");
+      ASSERT_TRUE(ks.has_value());
+      const auto enc_mp4 = mux_with_keyspec(stream, ks, inband, name, fragmented);
+      ASSERT_FALSE(enc_mp4.empty()) << name;
+      const auto expected =
+        demux_bytes(mux_with_keyspec(stream, std::nullopt, inband, name + "_c", fragmented),
+                    nullptr, name + "_c_out");
+      const auto decrypted = demux_bytes(enc_mp4, &*ks, name + "_out");
+      ASSERT_FALSE(decrypted.empty()) << name;
+      EXPECT_EQ(decrypted, expected) << name;
+      // and the samples really were encrypted
+      EXPECT_NE(first_mdat_payload(enc_mp4), first_mdat_payload(mux_with_keyspec(
+                                               stream, std::nullopt, inband, name + "_c2",
+                                               fragmented)))
+        << name;
+    }
+  }
+}
+
+TEST(AV2ISOBMFFTest, DemuxDecryptsPerSampleIvsAndSeigGroups) {
+  const auto stream = single_cvs_stream();
+  // per-sample IV key, protected only through a layer rule, so the samples are in a seig group
+  auto ks = keyspec_from_json(R"({
+    "keys": [{"kid": "00000000000000000000000000000203",
+              "cek": "00000000000000000000000000000303",
+              "per_sample_iv_size": 16, "iv": "000000000000000000000000000000ff"}],
+    "layer_key_association": [{"protected": false},
+                              {"xlayer_id": 0, "protected": true,
+                               "kid": "00000000000000000000000000000203"}]
+  })",
+                              "test_rt_group_ks");
+  ASSERT_TRUE(ks.has_value());
+  for (const bool fragmented : {false, true}) {
+    const std::string name = std::string("test_rt_group") + (fragmented ? "_frag" : "_flat");
+    const auto enc_mp4 = mux_with_keyspec(stream, ks, false, name, fragmented);
+    ASSERT_FALSE(enc_mp4.empty());
+    ASSERT_FALSE(find_all_fourcc(enc_mp4, "sgpd").empty());
+    const auto expected = demux_bytes(
+      mux_with_keyspec(stream, std::nullopt, false, name + "_c", fragmented), nullptr,
+      name + "_c_out");
+    EXPECT_EQ(demux_bytes(enc_mp4, &*ks, name + "_out"), expected) << name;
+  }
+}
+
+TEST(AV2ISOBMFFTest, DemuxNeedsKeysForAnEncryptedTrack) {
+  auto ks = keyspec_from_json(kConstIvKeyspec, "test_rt_nokeys_ks");
+  ASSERT_TRUE(ks.has_value());
+  const auto enc_mp4 = mux_with_keyspec(single_cvs_stream(), ks, false, "test_rt_nokeys");
+  ASSERT_FALSE(enc_mp4.empty());
+  EXPECT_TRUE(demux_bytes(enc_mp4, nullptr, "test_rt_nokeys_out").empty());
+
+  // a keyspec without the track's KID cannot decrypt it either
+  auto other = keyspec_from_json(R"({
+    "keys": [{"kid": "000000000000000000000000000000aa",
+              "cek": "00000000000000000000000000000300",
+              "constant_iv": "000102030405060708090a0b0c0d0e0f"}],
+    "layer_key_association": [{"protected": true, "kid": "000000000000000000000000000000aa"}]
+  })",
+                                 "test_rt_otherkeys_ks");
+  ASSERT_TRUE(other.has_value());
+  EXPECT_TRUE(demux_bytes(enc_mp4, &*other, "test_rt_otherkeys_out").empty());
 }
 
 TEST(AV2ISOBMFFTest, KeyspecWithoutCatchAllFailsToMux) {
