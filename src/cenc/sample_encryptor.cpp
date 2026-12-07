@@ -9,7 +9,7 @@
  * aomedia.org/license/patent-license/.
  */
 
-#include "sample_encryptor.h"
+#include <av2_cenc/sample_encryptor.h>
 
 #include <set>
 

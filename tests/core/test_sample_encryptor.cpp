@@ -16,7 +16,7 @@
 #include <string>
 #include <vector>
 
-#include "sample_encryptor.h"
+#include <av2_cenc/sample_encryptor.h>
 #include <av2_obu/core/av2_sequence_header.h>
 #include <av2_obu/core/bitstream_writer.h>
 

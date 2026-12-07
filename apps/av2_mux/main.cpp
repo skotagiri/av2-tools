@@ -16,7 +16,7 @@
 #include "av2_muxer.h"
 #include "mux_log.h"
 #include "mux_strategy.h"
-#include "protection.h"
+#include <av2_cenc/protection.h>
 #include <av2_obu/av2_obu.h>
 #include <av2_obu/version.h>
 

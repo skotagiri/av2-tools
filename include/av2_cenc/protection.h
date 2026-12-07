@@ -89,7 +89,7 @@ class ProtectionStrategy {
   uint8_t skip_ = 9;
 };
 
-// Parses and logs any error via MUX_ERROR; nullopt on failure.
+// Parses and logs any error through the av2_obu logger; nullopt on failure.
 std::optional<ProtectionStrategy> load_keyspec(const std::string& spec_path);
 
 }  // namespace av2_obu

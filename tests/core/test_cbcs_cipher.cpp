@@ -15,7 +15,7 @@
 #include <string>
 #include <vector>
 
-#include "cbcs_cipher.h"
+#include <av2_cenc/cbcs_cipher.h>
 
 namespace av2_obu {
 namespace {

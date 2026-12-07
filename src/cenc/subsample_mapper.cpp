@@ -9,7 +9,7 @@
  * aomedia.org/license/patent-license/.
  */
 
-#include "subsample_mapper.h"
+#include <av2_cenc/subsample_mapper.h>
 
 namespace av2_obu {
 

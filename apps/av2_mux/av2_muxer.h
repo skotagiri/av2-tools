@@ -24,7 +24,7 @@
 #include "mp4_writer.h"
 #include "mux_strategy.h"
 #include "ref_frame_buffer.h"
-#include "sample_encryptor.h"
+#include <av2_cenc/sample_encryptor.h>
 
 namespace av2_obu {
 

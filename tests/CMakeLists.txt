@@ -146,14 +146,8 @@ if(BUILD_CONTAINER_TOOLS)
   if(BUILD_ENCRYPTION_TOOLS)
     target_sources(test_av2_isobmff PRIVATE
       ${CMAKE_SOURCE_DIR}/apps/av2_mux/mp4_protection.cpp
-      ${CMAKE_SOURCE_DIR}/apps/av2_mux/protection.cpp
-      ${CMAKE_SOURCE_DIR}/apps/av2_mux/subsample_mapper.cpp
-      ${CMAKE_SOURCE_DIR}/apps/av2_mux/sample_spans.cpp
-      ${CMAKE_SOURCE_DIR}/apps/av2_mux/cbcs_cipher.cpp
-      ${CMAKE_SOURCE_DIR}/apps/av2_mux/sample_encryptor.cpp
-      ${CMAKE_SOURCE_DIR}/apps/av2_mux/sample_aux_info.cpp
     )
-    target_link_libraries(test_av2_isobmff PRIVATE OpenSSL::Crypto)
+    target_link_libraries(test_av2_isobmff PRIVATE av2_cenc)
     target_compile_definitions(test_av2_isobmff PRIVATE AV2_ENCRYPTION=1)
   endif()
 
@@ -197,8 +191,6 @@ if(BUILD_ENCRYPTION_TOOLS)
     ${CMAKE_SOURCE_DIR}/apps/av2_mux/av2_codec_config.cpp
     ${CMAKE_SOURCE_DIR}/apps/av2_mux/mp4_writer.cpp
     ${CMAKE_SOURCE_DIR}/apps/av2_mux/mp4_protection.cpp
-    ${CMAKE_SOURCE_DIR}/apps/av2_mux/sample_aux_info.cpp
-    ${CMAKE_SOURCE_DIR}/apps/av2_mux/protection.cpp
     ${CMAKE_SOURCE_DIR}/apps/av2_mux/frame_header_helpers.cpp
     ${CMAKE_SOURCE_DIR}/apps/av2_mux/colr_info.cpp
     ${CMAKE_SOURCE_DIR}/apps/av2_mux/mux_log.cpp
@@ -209,6 +201,7 @@ if(BUILD_ENCRYPTION_TOOLS)
   target_link_libraries(test_mp4_protection
     PRIVATE
       av2_obu
+      av2_cenc
       libisomediafile
       gtest_main
       gtest
@@ -235,11 +228,11 @@ endif()
 if(BUILD_ENCRYPTION_TOOLS)
   add_executable(test_subsample_mapper
     core/test_subsample_mapper.cpp
-    ${CMAKE_SOURCE_DIR}/apps/av2_mux/subsample_mapper.cpp
   )
 
   target_link_libraries(test_subsample_mapper
     PRIVATE
+      av2_cenc
       gtest_main
       gtest
   )
@@ -261,13 +254,12 @@ if(BUILD_ENCRYPTION_TOOLS)
 
   add_executable(test_cbcs_cipher
     core/test_cbcs_cipher.cpp
-    ${CMAKE_SOURCE_DIR}/apps/av2_mux/cbcs_cipher.cpp
   )
 
   target_link_libraries(test_cbcs_cipher
     PRIVATE
+      av2_cenc
       gtest_main
-      OpenSSL::Crypto
       gtest
   )
 
@@ -288,13 +280,11 @@ if(BUILD_ENCRYPTION_TOOLS)
 
   add_executable(test_sample_spans
     core/test_sample_spans.cpp
-    ${CMAKE_SOURCE_DIR}/apps/av2_mux/sample_spans.cpp
-    ${CMAKE_SOURCE_DIR}/apps/av2_mux/subsample_mapper.cpp
   )
 
   target_link_libraries(test_sample_spans
     PRIVATE
-      av2_obu
+      av2_cenc
       gtest_main
       gtest
   )
@@ -317,18 +307,11 @@ if(BUILD_ENCRYPTION_TOOLS)
 
   add_executable(test_sample_encryptor
     core/test_sample_encryptor.cpp
-    ${CMAKE_SOURCE_DIR}/apps/av2_mux/sample_spans.cpp
-    ${CMAKE_SOURCE_DIR}/apps/av2_mux/sample_encryptor.cpp
-    ${CMAKE_SOURCE_DIR}/apps/av2_mux/cbcs_cipher.cpp
-    ${CMAKE_SOURCE_DIR}/apps/av2_mux/protection.cpp
-    ${CMAKE_SOURCE_DIR}/apps/av2_mux/mux_log.cpp
-    ${CMAKE_SOURCE_DIR}/apps/av2_mux/subsample_mapper.cpp
   )
 
   target_link_libraries(test_sample_encryptor
     PRIVATE
-      av2_obu
-      OpenSSL::Crypto
+      av2_cenc
       gtest_main
       gtest
   )
@@ -351,19 +334,11 @@ if(BUILD_ENCRYPTION_TOOLS)
 
   add_executable(test_sample_aux_info
     core/test_sample_aux_info.cpp
-    ${CMAKE_SOURCE_DIR}/apps/av2_mux/sample_spans.cpp
-    ${CMAKE_SOURCE_DIR}/apps/av2_mux/sample_encryptor.cpp
-    ${CMAKE_SOURCE_DIR}/apps/av2_mux/sample_aux_info.cpp
-    ${CMAKE_SOURCE_DIR}/apps/av2_mux/cbcs_cipher.cpp
-    ${CMAKE_SOURCE_DIR}/apps/av2_mux/protection.cpp
-    ${CMAKE_SOURCE_DIR}/apps/av2_mux/mux_log.cpp
-    ${CMAKE_SOURCE_DIR}/apps/av2_mux/subsample_mapper.cpp
   )
 
   target_link_libraries(test_sample_aux_info
     PRIVATE
-      av2_obu
-      OpenSSL::Crypto
+      av2_cenc
       gtest_main
       gtest
   )

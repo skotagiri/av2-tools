@@ -15,10 +15,10 @@
 #include <string>
 #include <vector>
 
-#include "cbcs_cipher.h"
-#include "protection.h"
-#include "sample_spans.h"
-#include "subsample_mapper.h"
+#include <av2_cenc/cbcs_cipher.h>
+#include <av2_cenc/protection.h>
+#include <av2_cenc/sample_spans.h>
+#include <av2_cenc/subsample_mapper.h>
 #include <av2_obu/core/av2_sequence_header.h>
 
 namespace av2_obu {
