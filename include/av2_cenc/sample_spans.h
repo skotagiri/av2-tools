@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -41,20 +42,30 @@ using LayerKeyPolicy = std::function<bool(uint32_t xlayer_id, uint32_t mlayer_id
 // Samples must be passed in decoding order, because frame headers depend on the earlier frames.
 class SampleSpanBuilder {
 public:
+  // `sh` is the sequence header of xlayer 0.
   explicit SampleSpanBuilder(const AV2SequenceHeader& sh, LayerKeyPolicy key_policy = nullptr)
-    : parser_(sh), key_policy_(std::move(key_policy)) {}
+    : key_policy_(std::move(key_policy)) {
+    set_sequence_header(0, sh);
+  }
 
-  void set_sequence_header(const AV2SequenceHeader& sh) { parser_.set_sequence_header(sh); }
+  void set_sequence_header(const AV2SequenceHeader& sh) { set_sequence_header(0, sh); }
+
+  // Each extended layer has its own sequence header and reference state.
+  void set_sequence_header(uint32_t xlayer_id, const AV2SequenceHeader& sh);
 
   // Appends one ObuSpan per OBU of the sample. Returns false, with `error` set, for malformed
-  // framing or a frame the layout parser cannot follow (switch, bridge and TIP frames).
+  // framing or a frame the layout parser cannot follow (switch, bridge and RAS frames).
   bool build(const std::vector<uint8_t>& sample, std::vector<ObuSpan>& spans,
              std::string* error = nullptr);
 
 private:
-  TileGroupParser parser_;
+  struct XLayerState {
+    TileGroupParser parser;
+    uint32_t tile_group_idx = 0;  // index of the previous tile group OBU in its frame
+  };
+
+  std::map<uint32_t, XLayerState> layers_;
   LayerKeyPolicy key_policy_;
-  uint32_t tile_group_idx_ = 0;  // index of the previous tile group OBU in its frame
 };
 
 }  // namespace av2_obu
