@@ -251,6 +251,33 @@ if(BUILD_ENCRYPTION_TOOLS)
     $<$<CXX_COMPILER_ID:MSVC>:/W4 /Od>
   )
 
+  add_executable(test_cbcs_cipher
+    core/test_cbcs_cipher.cpp
+    ${CMAKE_SOURCE_DIR}/apps/av2_mux/cbcs_cipher.cpp
+  )
+
+  target_link_libraries(test_cbcs_cipher
+    PRIVATE
+      gtest_main
+      OpenSSL::Crypto
+      gtest
+  )
+
+  target_include_directories(test_cbcs_cipher
+    PRIVATE
+      ${CMAKE_SOURCE_DIR}/apps/av2_mux
+  )
+
+  add_test(NAME CbcsCipherTests COMMAND test_cbcs_cipher)
+
+  set_property(TARGET test_cbcs_cipher PROPERTY CXX_STANDARD 17)
+  set_property(TARGET test_cbcs_cipher PROPERTY CXX_STANDARD_REQUIRED ON)
+
+  target_compile_options(test_cbcs_cipher PRIVATE
+    $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -g -O0>
+    $<$<CXX_COMPILER_ID:MSVC>:/W4 /Od>
+  )
+
   add_executable(test_sample_spans
     core/test_sample_spans.cpp
     ${CMAKE_SOURCE_DIR}/apps/av2_mux/sample_spans.cpp

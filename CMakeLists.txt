@@ -186,6 +186,10 @@ if(BUILD_ENCRYPTION_TOOLS AND NOT BUILD_CONTAINER_TOOLS)
   set(BUILD_CONTAINER_TOOLS ON)
 endif()
 
+if(BUILD_ENCRYPTION_TOOLS)
+  find_package(OpenSSL REQUIRED) # AES-CBC for the cbcs scheme
+endif()
+
 if(BUILD_CONTAINER_TOOLS)
   message(STATUS "Building container tools (av2_mux / av2_demux) with libisomedia")
 
@@ -293,10 +297,6 @@ if(NOT EMSCRIPTEN)
     ${CMAKE_BINARY_DIR}/av2_obuConfigVersion.cmake
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/av2_obu
   )
-endif()
-
-if(BUILD_ENCRYPTION_TOOLS)
-  find_package(OpenSSL QUIET) # for hashing
 endif()
 
 # ---- Tests ----
