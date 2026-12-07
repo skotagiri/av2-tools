@@ -199,6 +199,7 @@ if(BUILD_CONTAINER_TOOLS)
     target_sources(av2_cenc PRIVATE
       src/cenc/cbcs_cipher.cpp
       src/cenc/subsample_mapper.cpp
+      src/cenc/sample_decryptor.cpp
       src/cenc/sample_encryptor.cpp
       src/cenc/sample_spans.cpp
     )
