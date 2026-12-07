@@ -9,7 +9,11 @@
  * aomedia.org/license/patent-license/.
  */
 
-#include "av2_demuxer.h"
+#include <av2_demux/av2_demuxer.h>
+
+#ifdef AV2_ENCRYPTION
+#include "cenc_track.h"
+#endif
 
 #include <cstring>
 #include <fstream>
@@ -27,6 +31,7 @@ namespace {
 
 constexpr uint32_t kSampleEntryTypeAv2E = MP4_FOUR_CHAR_CODE('a', 'v', '2', 'E');
 constexpr uint32_t kSampleEntryTypeAv2e = MP4_FOUR_CHAR_CODE('a', 'v', '2', 'e');
+constexpr uint32_t kSampleEntryTypeEncv = MP4_FOUR_CHAR_CODE('e', 'n', 'c', 'v');
 constexpr uint32_t kAtomTypeAv2C = MP4_FOUR_CHAR_CODE('a', 'v', '2', 'C');
 constexpr uint32_t kAtomTypeAv2c = MP4_FOUR_CHAR_CODE('a', 'v', '2', 'c');
 
@@ -109,7 +114,8 @@ bool sample_has_rap_frame(const std::vector<AnnexBObuSlice>& obus) {
   return false;
 }
 
-// Find the first track whose sample entry type is 'av2E' or 'av2e'.
+// Find the first track whose sample entry type is 'av2E' or 'av2e', or 'encv' protecting one of
+// them. For a protected track out_entry_type is the original format.
 uint32_t find_av2_track(MP4Movie movie, uint32_t* out_track_count, uint32_t* out_entry_type) {
   uint32_t count = 0;
   if (MP4GetMovieTrackCount(movie, &count) != MP4NoErr) return 0;
@@ -117,6 +123,19 @@ uint32_t find_av2_track(MP4Movie movie, uint32_t* out_track_count, uint32_t* out
   for (uint32_t i = 1; i <= count; ++i) {
     uint32_t entry_type = 0;
     if (MP4GetMovieIndTrackSampleEntryType(movie, i, &entry_type) != MP4NoErr) continue;
+    if (entry_type == kSampleEntryTypeEncv) {
+      MP4Track track = nullptr;
+      MP4Media media = nullptr;
+      if (MP4GetMovieIndTrack(movie, i, &track) != MP4NoErr ||
+          MP4GetTrackMedia(track, &media) != MP4NoErr)
+        continue;
+#ifdef AV2_ENCRYPTION
+      entry_type = original_format_of_entry(media, 1);
+#else
+      (void)media;
+      entry_type = 0;
+#endif
+    }
     if (entry_type == kSampleEntryTypeAv2E || entry_type == kSampleEntryTypeAv2e) {
       if (out_entry_type) *out_entry_type = entry_type;
       return i;
@@ -278,6 +297,37 @@ bool Av2Demuxer::demux(const std::string& input_mp4, const std::string& output_o
     return false;
   }
 
+#ifdef AV2_ENCRYPTION
+  CencTrackReader cenc;
+  {
+    std::string cenc_error;
+    std::ifstream in_file(input_mp4, std::ios::binary);
+    const std::vector<uint8_t> file_bytes((std::istreambuf_iterator<char>(in_file)),
+                                          std::istreambuf_iterator<char>());
+    if (!cenc.open(media, file_bytes, &cenc_error)) {
+      spdlog::error("Cannot read the protection of {}: {}", input_mp4, cenc_error);
+      MP4DisposeMovie(movie);
+      return false;
+    }
+  }
+  const bool any_protected = cenc.is_protected_entry(1) || [&] {
+    for (const auto& kv : config_map)
+      if (cenc.is_protected_entry(kv.first)) return true;
+    return false;
+  }();
+  if (any_protected && !keys_) {
+    spdlog::error("{} is encrypted; pass --keyspec with its keys", input_mp4);
+    MP4DisposeMovie(movie);
+    return false;
+  }
+#else
+  if (entry_type != kSampleEntryTypeAv2E && entry_type != kSampleEntryTypeAv2e) {
+    spdlog::error("Encrypted tracks need a build with BUILD_ENCRYPTION_TOOLS=ON");
+    MP4DisposeMovie(movie);
+    return false;
+  }
+#endif
+
   uint32_t sample_count = 0;
   if (MP4GetMediaSampleCount(media, &sample_count) != MP4NoErr) {
     spdlog::error("MP4GetMediaSampleCount failed");
@@ -324,6 +374,23 @@ bool Av2Demuxer::demux(const std::string& input_mp4, const std::string& output_o
       return false;
     }
     const SampleEntryConfig& cfg = cfg_it->second;
+
+#ifdef AV2_ENCRYPTION
+    if (cenc.is_protected_entry(desc_idx)) {
+      SampleDecryptionInfo info;
+      std::string cenc_error;
+      std::vector<uint8_t> bytes(reinterpret_cast<uint8_t*>(*sample_h),
+                                 reinterpret_cast<uint8_t*>(*sample_h) + size);
+      if (!cenc.sample_info(media, i, desc_idx, info, &cenc_error) ||
+          !decrypt_sample(*keys_, info, bytes, &cenc_error)) {
+        spdlog::error("Cannot decrypt sample {}: {}", i, cenc_error);
+        MP4DisposeHandle(sample_h);
+        MP4DisposeMovie(movie);
+        return false;
+      }
+      std::memcpy(*sample_h, bytes.data(), bytes.size());
+    }
+#endif
 
     const uint8_t* sample_data = reinterpret_cast<const uint8_t*>(*sample_h);
     auto sample_slices = split_annexb_obus(sample_data, size);

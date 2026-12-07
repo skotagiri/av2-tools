@@ -9,15 +9,15 @@ diff --git a/IsoLib/libisomediafile/src/MP4Atoms.h b/IsoLib/libisomediafile/src/
    MP4Err (*setupNew)(struct MP4SampleTableAtom *self);
    MP4Err (*calculateDuration)(struct MP4SampleTableAtom *self, u32 *outDuration);
    MP4Err (*setSampleEntry)(struct MP4SampleTableAtom *self, MP4AtomPtr entry);
-@@ -1521,6 +1522,7 @@
-   MP4AtomPtr tfdt;
-   MP4AtomPtr trex;
- 
+@@ -1537,6 +1538,7 @@
+                                         u32 groupIndex, u32 **outSampleNumbers, u32 *outSampleCnt);
+   MP4Err (*getGroupDescription)(struct MP4TrackFragmentAtom *self, u32 theType, u32 index,
+                                 MP4Handle theDescription);
 +  MP4Err (*addAtom)(struct MP4TrackFragmentAtom *self, MP4AtomPtr atom);
-   MP4Err (*mergeRuns)(struct MP4TrackFragmentAtom *self, MP4MediaAtomPtr mdia);
-   MP4Err (*calculateDataEnd)(struct MP4TrackFragmentAtom *self, u32 *outSize);
-   MP4Err (*mergeSampleAuxiliaryInformation)(struct MP4TrackFragmentAtom *self,
-@@ -1552,6 +1554,7 @@
+   u32 default_sample_description_index; /* all copied from the matching trex */
+   u32 default_sample_duration;
+   u32 default_sample_size;
+@@ -1552,6 +1555,7 @@
    MP4LinkedList sampletoGroupList;    /* sample to group maps */
    MP4LinkedList saizList;
    MP4LinkedList saioList;

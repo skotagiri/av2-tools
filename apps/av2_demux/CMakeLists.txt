@@ -1,13 +1,13 @@
 add_executable(av2_demux
   main.cpp
-  av2_demuxer.cpp
 )
 
 target_link_libraries(av2_demux
   PRIVATE
+    av2_demuxer
+    av2_cenc
     av2_obu
     CLI11::CLI11
-    libisomediafile
 )
 
 target_compile_options(av2_demux PRIVATE
