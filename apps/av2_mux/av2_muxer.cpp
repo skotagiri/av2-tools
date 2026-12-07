@@ -74,11 +74,31 @@ bool Av2Muxer::package(const OBUParser& parser, const std::string& output_path) 
     MUX_ERROR("Failed to open {} for byte extraction", input_path_);
     return false;
   }
-  if (strategy_.protection) {
-    MUX_WARN("keyspec given: sample entries are marked protected, but samples are not encrypted yet");
-  }
 
   if (!setup_video_track(parser)) return false;
+
+  if (strategy_.protection) {
+#ifdef AV2_ENCRYPTION
+    const SequenceHeaderOBU* first_sh = find_first_sequence_header(parser);
+    if (!first_sh) {
+      MUX_ERROR("Cannot encrypt: no sequence header in the stream");
+      return false;
+    }
+    encryptor_ = std::make_unique<SampleEncryptor>(*strategy_.protection,
+                                                   first_sh->sequence_header());
+    encryptor_desc_idx_ = sample_entries_.empty() ? 0 : sample_entries_.front().desc_idx;
+    EncryptionSettings track_default;
+    std::string err;
+    if (!strategy_.protection->get_default_protection(track_default, err)) {
+      MUX_ERROR("{}", err);
+      return false;
+    }
+    if (!writer_.set_encryption(*strategy_.protection, track_default)) return false;
+    for (const PsshSpec& pssh : strategy_.protection->pssh()) {
+      if (!writer_.add_pssh(pssh)) return false;
+    }
+#endif
+  }
 
   const auto& tus = parser.temporal_units();
   if (strategy_.start_tu >= tus.size()) {
@@ -509,6 +529,25 @@ bool Av2Muxer::write_tu(const TemporalUnit& tu, uint32_t tu_index, int32_t compo
   std::vector<uint8_t> bytes;
   if (!assemble_sample_bytes(tu, bytes)) return false;
   uint32_t desc_idx = tu_desc_idx_[tu_index];
+#ifdef AV2_ENCRYPTION
+  if (encryptor_) {
+    // Out-of-band sequence headers are not in the samples; in-band ones update the encryptor.
+    if (!use_inband_ && desc_idx != encryptor_desc_idx_) {
+      for (const SampleEntryRecord& e : sample_entries_) {
+        if (e.desc_idx == desc_idx) encryptor_->set_sequence_header(e.sh);
+      }
+      encryptor_desc_idx_ = desc_idx;
+    }
+    SampleEncryption enc;
+    std::string err;
+    if (!encryptor_->encrypt(bytes, enc, &err)) {
+      MUX_ERROR("Cannot encrypt TU {}: {}", tu_index, err);
+      return false;
+    }
+    return writer_.add_sample(bytes, strategy_.default_sample_duration, tu.is_sync_sample(),
+                              composition_offset, desc_idx, &enc);
+  }
+#endif
   return writer_.add_sample(bytes, strategy_.default_sample_duration, tu.is_sync_sample(),
                             composition_offset, desc_idx);
 }

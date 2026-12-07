@@ -120,14 +120,25 @@ bool SampleSpanBuilder::build(const std::vector<uint8_t>& sample, std::vector<Ob
       TileGroupLayout tg;
       if (!parser_.parse(payload, type, FrameHeaderContext{mlayer, tlayer}, tg, error))
         return false;
-      const uint32_t key = key_policy_ ? key_policy_(xlayer, mlayer) : 1;
+      const uint32_t tg_idx = tg.is_first_tile_group ? 0 : tile_group_idx_ + 1;
+      tile_group_idx_ = tg_idx;
+      std::optional<uint32_t> key = 1;
+      if (key_policy_) {
+        std::string policy_error;
+        key.reset();
+        if (!key_policy_(xlayer, mlayer, tlayer, tg_idx, key, policy_error)) {
+          if (error)
+            *error = policy_error;
+          return false;
+        }
+      }
       for (const TileRange& t : tg.tiles) {
-        if (t.len == 0)
+        if (t.len == 0 || !key)
           continue;
         span.protected_ranges.push_back({payload_off + t.off, t.len});
       }
       if (!span.protected_ranges.empty())
-        span.key_index = key;
+        span.key_index = *key;
     }
     spans.push_back(std::move(span));
     pos += static_cast<size_t>(obu_size);

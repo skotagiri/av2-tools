@@ -117,8 +117,11 @@ TEST(SampleSpans, LayersGetTheirOwnKeyFromThePolicy) {
   append_obu(sample, static_cast<uint8_t>(OBUType::CLK), clk_payload(8, &header_bytes), true, 0, 0);
   append_obu(sample, static_cast<uint8_t>(OBUType::CLK), clk_payload(6, &header_bytes), true, 1, 0);
 
-  SampleSpanBuilder builder(sequence(),
-                            [](uint32_t, uint32_t mlayer) { return mlayer == 0 ? 1u : 2u; });
+  SampleSpanBuilder builder(sequence(), [](uint32_t, uint32_t mlayer, uint32_t, uint32_t,
+                                           std::optional<uint32_t>& key, std::string&) {
+    key = mlayer == 0 ? 1u : 2u;
+    return true;
+  });
   std::vector<ObuSpan> spans;
   std::string error;
   ASSERT_TRUE(builder.build(sample, spans, &error)) << error;

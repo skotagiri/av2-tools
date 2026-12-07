@@ -147,7 +147,13 @@ if(BUILD_CONTAINER_TOOLS)
     target_sources(test_av2_isobmff PRIVATE
       ${CMAKE_SOURCE_DIR}/apps/av2_mux/mp4_protection.cpp
       ${CMAKE_SOURCE_DIR}/apps/av2_mux/protection.cpp
+      ${CMAKE_SOURCE_DIR}/apps/av2_mux/subsample_mapper.cpp
+      ${CMAKE_SOURCE_DIR}/apps/av2_mux/sample_spans.cpp
+      ${CMAKE_SOURCE_DIR}/apps/av2_mux/cbcs_cipher.cpp
+      ${CMAKE_SOURCE_DIR}/apps/av2_mux/sample_encryptor.cpp
+      ${CMAKE_SOURCE_DIR}/apps/av2_mux/sample_aux_info.cpp
     )
+    target_link_libraries(test_av2_isobmff PRIVATE OpenSSL::Crypto)
     target_compile_definitions(test_av2_isobmff PRIVATE AV2_ENCRYPTION=1)
   endif()
 
@@ -191,6 +197,8 @@ if(BUILD_ENCRYPTION_TOOLS)
     ${CMAKE_SOURCE_DIR}/apps/av2_mux/av2_codec_config.cpp
     ${CMAKE_SOURCE_DIR}/apps/av2_mux/mp4_writer.cpp
     ${CMAKE_SOURCE_DIR}/apps/av2_mux/mp4_protection.cpp
+    ${CMAKE_SOURCE_DIR}/apps/av2_mux/sample_aux_info.cpp
+    ${CMAKE_SOURCE_DIR}/apps/av2_mux/protection.cpp
     ${CMAKE_SOURCE_DIR}/apps/av2_mux/frame_header_helpers.cpp
     ${CMAKE_SOURCE_DIR}/apps/av2_mux/colr_info.cpp
     ${CMAKE_SOURCE_DIR}/apps/av2_mux/mux_log.cpp
@@ -303,6 +311,75 @@ if(BUILD_ENCRYPTION_TOOLS)
   set_property(TARGET test_sample_spans PROPERTY CXX_STANDARD_REQUIRED ON)
 
   target_compile_options(test_sample_spans PRIVATE
+    $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -g -O0>
+    $<$<CXX_COMPILER_ID:MSVC>:/W4 /Od>
+  )
+
+  add_executable(test_sample_encryptor
+    core/test_sample_encryptor.cpp
+    ${CMAKE_SOURCE_DIR}/apps/av2_mux/sample_spans.cpp
+    ${CMAKE_SOURCE_DIR}/apps/av2_mux/sample_encryptor.cpp
+    ${CMAKE_SOURCE_DIR}/apps/av2_mux/cbcs_cipher.cpp
+    ${CMAKE_SOURCE_DIR}/apps/av2_mux/protection.cpp
+    ${CMAKE_SOURCE_DIR}/apps/av2_mux/mux_log.cpp
+    ${CMAKE_SOURCE_DIR}/apps/av2_mux/subsample_mapper.cpp
+  )
+
+  target_link_libraries(test_sample_encryptor
+    PRIVATE
+      av2_obu
+      OpenSSL::Crypto
+      gtest_main
+      gtest
+  )
+
+  target_include_directories(test_sample_encryptor
+    PRIVATE
+      ${CMAKE_SOURCE_DIR}/apps/av2_mux
+      ${CMAKE_SOURCE_DIR}/include
+  )
+
+  add_test(NAME SampleEncryptorTests COMMAND test_sample_encryptor)
+
+  set_property(TARGET test_sample_encryptor PROPERTY CXX_STANDARD 17)
+  set_property(TARGET test_sample_encryptor PROPERTY CXX_STANDARD_REQUIRED ON)
+
+  target_compile_options(test_sample_encryptor PRIVATE
+    $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -g -O0>
+    $<$<CXX_COMPILER_ID:MSVC>:/W4 /Od>
+  )
+
+  add_executable(test_sample_aux_info
+    core/test_sample_aux_info.cpp
+    ${CMAKE_SOURCE_DIR}/apps/av2_mux/sample_spans.cpp
+    ${CMAKE_SOURCE_DIR}/apps/av2_mux/sample_encryptor.cpp
+    ${CMAKE_SOURCE_DIR}/apps/av2_mux/sample_aux_info.cpp
+    ${CMAKE_SOURCE_DIR}/apps/av2_mux/cbcs_cipher.cpp
+    ${CMAKE_SOURCE_DIR}/apps/av2_mux/protection.cpp
+    ${CMAKE_SOURCE_DIR}/apps/av2_mux/mux_log.cpp
+    ${CMAKE_SOURCE_DIR}/apps/av2_mux/subsample_mapper.cpp
+  )
+
+  target_link_libraries(test_sample_aux_info
+    PRIVATE
+      av2_obu
+      OpenSSL::Crypto
+      gtest_main
+      gtest
+  )
+
+  target_include_directories(test_sample_aux_info
+    PRIVATE
+      ${CMAKE_SOURCE_DIR}/apps/av2_mux
+      ${CMAKE_SOURCE_DIR}/include
+  )
+
+  add_test(NAME SampleAuxInfoTests COMMAND test_sample_aux_info)
+
+  set_property(TARGET test_sample_aux_info PROPERTY CXX_STANDARD 17)
+  set_property(TARGET test_sample_aux_info PROPERTY CXX_STANDARD_REQUIRED ON)
+
+  target_compile_options(test_sample_aux_info PRIVATE
     $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -g -O0>
     $<$<CXX_COMPILER_ID:MSVC>:/W4 /Od>
   )

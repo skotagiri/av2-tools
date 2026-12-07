@@ -22,6 +22,13 @@ namespace av2_obu {
 
 using Bytes16 = std::array<uint8_t, 16>;
 
+// A 'pssh' box to write into the movie, from the optional "pssh" array of the keyspec.
+struct PsshSpec {
+  Bytes16 system_id{};
+  std::vector<Bytes16> kids;  // listed in a version 1 box when not empty
+  std::vector<uint8_t> data;
+};
+
 struct Key {
   Bytes16 kid{};
   Bytes16 cek{};
@@ -64,12 +71,20 @@ class ProtectionStrategy {
   // Demux side: key lookup by KID read from the container.
   const Key* get_decryption_info(const Bytes16& kid) const;
 
+  // 0-based position of a key returned by this strategy.
+  size_t key_index(const Key* key) const { return static_cast<size_t>(key - keys_.data()); }
+  const Key& key_at(size_t i) const { return keys_[i]; }
+  size_t key_count() const { return keys_.size(); }
+
+  const std::vector<PsshSpec>& pssh() const { return pssh_; }
+
   uint8_t crypt_blocks() const { return crypt_; }
   uint8_t skip_blocks() const { return skip_; }
 
  private:
   std::vector<Key> keys_;
   std::vector<LayerRule> rules_;
+  std::vector<PsshSpec> pssh_;
   uint8_t crypt_ = 1;
   uint8_t skip_ = 9;
 };

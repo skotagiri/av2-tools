@@ -377,6 +377,36 @@ std::vector<uint8_t> make_clk_obu(uint8_t xlayer_id = 0, uint32_t order_hint = 0
   return wrap_annexb_obu(OBUType::CLK, bw.bytes(), 0, 0, xlayer_id, xlayer_id != 0);
 }
 
+// A CLK frame whose header the tile layout parser can follow under make_seq_header_obu's default
+// sequence (176x144, 8-bit, 128x128 superblocks, no coding tools), then `tile_bytes` of tile data.
+std::vector<uint8_t> make_decodable_clk_obu(uint8_t xlayer_id = 0, size_t tile_bytes = 40,
+                                            bool two_sb_rows = true) {
+  BitstreamWriter bw;
+  bw.write_bit(1);      // is_first_tile_group
+  write_uvlc(bw, 0);    // cur_mfh_id
+  write_uvlc(bw, 0);    // seq_header_id_in_frame_header
+  bw.write_bit(1);      // immediate_output_frame
+  bw.write_bit(0);      // frame_size_override_flag
+  bw.write_bits(0, 8);  // order_hint
+  bw.write_bit(0);      // allow_intrabc
+  bw.write_bit(0);      // disable_cdf_update
+  bw.write_bit(1);      // uniform_tile_spacing_flag
+  bw.write_bit(0);      // increment_tile_cols_log2: stay at one tile column
+  if (two_sb_rows)
+    bw.write_bit(0);    // increment_tile_rows_log2: stay at one tile row
+  bw.write_bits(100, 8);  // base_q_idx
+  bw.write_bit(0);      // segmentation_enabled
+  bw.write_bit(0);      // using_qmatrix
+  bw.write_bit(0);      // delta_q_present
+  bw.write_bits(0, 2);  // apply_deblocking_filter[0..1]
+  bw.write_bit(1);      // tx_mode_select
+  bw.write_bits(0, 2);  // reduced_tx_set
+  bw.byte_align();
+  for (size_t i = 0; i < tile_bytes; ++i)
+    bw.write_bits(0xC0 + i, 8);
+  return wrap_annexb_obu(OBUType::CLK, bw.bytes(), 0, 0, xlayer_id, xlayer_id != 0);
+}
+
 std::vector<uint8_t> make_inter_tile_group_obu(uint8_t xlayer_id = 0, uint32_t order_hint = 1) {
   BitstreamWriter bw;
   bw.write_bit(1);      // is_first_tile_group = 1
@@ -701,7 +731,7 @@ TEST(AV2ISOBMFFTest, PixiBoxAndCodecsStringDerivation) {
   // Codecs string matches av2-isobmff #codecsparam example (with av2E 4CC)
   auto colr_opt = extract_colr_info(parser);
   ASSERT_TRUE(colr_opt.has_value());
-  const auto* first_sh = dynamic_cast<const SequenceHeaderOBU*>(parser.obus()[1].get());
+  const auto* first_sh = dynamic_cast<const av2_obu::SequenceHeaderOBU*>(parser.obus()[1].get());
   ASSERT_NE(first_sh, nullptr);
   std::string codecs = build_codecs_string("av2E", first_sh->sequence_header(), pixi, *colr_opt);
   EXPECT_EQ(codecs, "av2E.0.04M.10.4.22.09.16.09.0");
@@ -971,7 +1001,7 @@ TEST(AV2ISOBMFFTest, MultiCVSOutOfBandRoundTrip) {
   ASSERT_EQ(demux_parser.temporal_units()[0].obus().size(), 2u);
   EXPECT_EQ(demux_parser.temporal_units()[0].obus()[0]->type(), OBUType::SEQUENCE_HEADER);
   const auto* sh0 =
-      dynamic_cast<const SequenceHeaderOBU*>(demux_parser.temporal_units()[0].obus()[0]);
+      dynamic_cast<const av2_obu::SequenceHeaderOBU*>(demux_parser.temporal_units()[0].obus()[0]);
   ASSERT_NE(sh0, nullptr);
   EXPECT_EQ(sh0->sequence_header().max_frame_width_minus_1, 175u);
   EXPECT_EQ(sh0->sequence_header().max_frame_height_minus_1, 143u);
@@ -979,7 +1009,7 @@ TEST(AV2ISOBMFFTest, MultiCVSOutOfBandRoundTrip) {
   ASSERT_EQ(demux_parser.temporal_units()[1].obus().size(), 2u);
   EXPECT_EQ(demux_parser.temporal_units()[1].obus()[0]->type(), OBUType::SEQUENCE_HEADER);
   const auto* sh1 =
-      dynamic_cast<const SequenceHeaderOBU*>(demux_parser.temporal_units()[1].obus()[0]);
+      dynamic_cast<const av2_obu::SequenceHeaderOBU*>(demux_parser.temporal_units()[1].obus()[0]);
   ASSERT_NE(sh1, nullptr);
   EXPECT_EQ(sh1->sequence_header().max_frame_width_minus_1, 159u);
   EXPECT_EQ(sh1->sequence_header().max_frame_height_minus_1, 119u);
@@ -1286,7 +1316,7 @@ std::optional<ProtectionStrategy> keyspec_from_json(const std::string& json,
 // Muxes `stream` with `keyspec`; returns the MP4 bytes, or empty if packaging failed.
 std::vector<uint8_t> mux_with_keyspec(const std::vector<uint8_t>& stream,
                                       std::optional<ProtectionStrategy> keyspec, bool inband,
-                                      const std::string& name) {
+                                      const std::string& name, bool fragmented = false) {
   const std::string in_obu = name + ".obu";
   const std::string out_mp4 = name + ".mp4";
   write_bytes_to_file(in_obu, stream);
@@ -1297,6 +1327,7 @@ std::vector<uint8_t> mux_with_keyspec(const std::vector<uint8_t>& stream,
   user_opts.frame_rate = 30.0;
   user_opts.inband_config = inband;
   user_opts.keyspec = std::move(keyspec);
+  user_opts.fragmented = fragmented;
   MuxStrategy strategy = determine_strategy(parser.get_statistics(), user_opts);
   Av2Muxer muxer(in_obu, strategy);
   std::vector<uint8_t> bytes;
@@ -1311,7 +1342,7 @@ std::vector<uint8_t> single_cvs_stream() {
   std::vector<uint8_t> stream;
   for (const auto& b :
        {make_td_obu(), make_seq_header_obu(0, 0, 1, 0, CHROMA_FORMAT_420, 1, 176, 144),
-        make_clk_obu(0, 0)}) {
+        make_decodable_clk_obu(0)}) {
     stream.insert(stream.end(), b.begin(), b.end());
   }
   return stream;
@@ -1379,7 +1410,7 @@ TEST(AV2ISOBMFFTest, ProtectedInBandSampleEntry) {
   EXPECT_EQ(std::string(mp4.begin() + frma + 4, mp4.begin() + frma + 8), "av2e");
 }
 
-TEST(AV2ISOBMFFTest, PerSampleIvCatchAllWritesIvSizeWithoutConstantIv) {
+TEST(AV2ISOBMFFTest, EightByteIvIsRejectedForCbcs) {
   auto ks = keyspec_from_json(R"({
     "keys": [{"kid": "00000000000000000000000000000203",
               "cek": "00000000000000000000000000000303",
@@ -1388,7 +1419,19 @@ TEST(AV2ISOBMFFTest, PerSampleIvCatchAllWritesIvSizeWithoutConstantIv) {
   })",
                               "test_ks_iv8");
   ASSERT_TRUE(ks.has_value());
-  const auto mp4 = mux_with_keyspec(single_cvs_stream(), ks, false, "test_prot_iv8");
+  EXPECT_TRUE(mux_with_keyspec(single_cvs_stream(), ks, false, "test_prot_iv8").empty());
+}
+
+TEST(AV2ISOBMFFTest, PerSampleIvCatchAllWritesIvSizeWithoutConstantIv) {
+  auto ks = keyspec_from_json(R"({
+    "keys": [{"kid": "00000000000000000000000000000203",
+              "cek": "00000000000000000000000000000303",
+              "per_sample_iv_size": 16, "iv": "00000000000000000000000000000004"}],
+    "layer_key_association": [{"protected": true, "kid": "00000000000000000000000000000203"}]
+  })",
+                              "test_ks_iv16");
+  ASSERT_TRUE(ks.has_value());
+  const auto mp4 = mux_with_keyspec(single_cvs_stream(), ks, false, "test_prot_iv16");
   ASSERT_FALSE(mp4.empty());
 
   const auto tenc = find_all_fourcc(mp4, "tenc");
@@ -1397,7 +1440,7 @@ TEST(AV2ISOBMFFTest, PerSampleIvCatchAllWritesIvSizeWithoutConstantIv) {
                           (uint32_t(mp4[tenc[0] - 2]) << 8) | mp4[tenc[0] - 1];
   EXPECT_EQ(box_size, 32u);
   EXPECT_EQ(mp4[tenc[0] + 4 + 6], 1);  // isProtected
-  EXPECT_EQ(mp4[tenc[0] + 4 + 7], 8);  // Per_Sample_IV_Size
+  EXPECT_EQ(mp4[tenc[0] + 4 + 7], 16);  // Per_Sample_IV_Size
 }
 
 TEST(AV2ISOBMFFTest, UnprotectedCatchAllWritesClearDefaults) {
@@ -1424,8 +1467,9 @@ TEST(AV2ISOBMFFTest, EverySampleEntryOfAMultiCvsStreamIsProtected) {
   std::vector<uint8_t> stream;
   for (const auto& b :
        {make_td_obu(), make_seq_header_obu(0, 0, 1, 0, CHROMA_FORMAT_420, 1, 176, 144),
-        make_clk_obu(0, 0), make_td_obu(),
-        make_seq_header_obu(0, 0, 1, 0, CHROMA_FORMAT_420, 1, 160, 120), make_clk_obu(0, 0)}) {
+        make_decodable_clk_obu(0), make_td_obu(),
+        make_seq_header_obu(0, 0, 1, 0, CHROMA_FORMAT_420, 1, 160, 120),
+        make_decodable_clk_obu(0, 40, /*two_sb_rows=*/false)}) {
     stream.insert(stream.end(), b.begin(), b.end());
   }
   auto ks = keyspec_from_json(kConstIvKeyspec, "test_ks_multi");
@@ -1435,6 +1479,163 @@ TEST(AV2ISOBMFFTest, EverySampleEntryOfAMultiCvsStreamIsProtected) {
 
   EXPECT_EQ(find_all_fourcc(mp4, "encv").size(), 2u);
   EXPECT_EQ(find_all_fourcc(mp4, "tenc").size(), 2u);
+}
+
+TEST(AV2ISOBMFFTest, SampleTileDataIsEncryptedInTheMdat) {
+  // The tile data is 0xC0, 0xC1, ... ; with the 1:9 pattern only its first 16 bytes change.
+  auto tile = [](size_t from, size_t to) {
+    std::vector<uint8_t> v;
+    for (size_t i = from; i < to; ++i)
+      v.push_back(static_cast<uint8_t>(0xC0 + i));
+    return v;
+  };
+  auto contains = [](const std::vector<uint8_t>& hay, const std::vector<uint8_t>& needle) {
+    return std::search(hay.begin(), hay.end(), needle.begin(), needle.end()) != hay.end();
+  };
+  const auto clear = mux_with_keyspec(single_cvs_stream(), std::nullopt, false, "test_enc_clear");
+  ASSERT_FALSE(clear.empty());
+  EXPECT_TRUE(contains(clear, tile(0, 16)));
+
+  auto ks = keyspec_from_json(kConstIvKeyspec, "test_ks_enc");
+  ASSERT_TRUE(ks.has_value());
+  const auto enc = mux_with_keyspec(single_cvs_stream(), ks, false, "test_enc_protected");
+  ASSERT_FALSE(enc.empty());
+  EXPECT_FALSE(contains(enc, tile(0, 16)));
+  EXPECT_TRUE(contains(enc, tile(16, 40)));
+}
+
+uint64_t be64(const std::vector<uint8_t>& b, size_t at) {
+  return (uint64_t(be32(b, at)) << 32) | be32(b, at + 4);
+}
+
+// Bytes of the first 'mdat' box payload.
+std::vector<uint8_t> first_mdat_payload(const std::vector<uint8_t>& mp4) {
+  const size_t at = find_all_fourcc(mp4, "mdat").at(0);
+  const size_t start = at - 4;
+  return std::vector<uint8_t>(mp4.begin() + at + 4, mp4.begin() + start + be32(mp4, start));
+}
+
+// Reads the version 0 'senc' at `senc` (the position of its type) of a constant-IV track with
+// subsamples: one sample, and its subsample table.
+std::vector<Subsample> read_senc_v0_constant_iv(const std::vector<uint8_t>& mp4, size_t senc) {
+  EXPECT_EQ(mp4[senc + 4], 0);         // version
+  EXPECT_EQ(mp4[senc + 7] & 2, 2);     // senc_use_subsamples
+  EXPECT_EQ(be32(mp4, senc + 8), 1u);  // sample_count
+  size_t p = senc + 12;
+  const uint32_t n = (uint32_t(mp4[p]) << 8) | mp4[p + 1];
+  p += 2;
+  std::vector<Subsample> subs;
+  size_t offset = 0;
+  for (uint32_t i = 0; i < n; ++i) {
+    Subsample s;
+    s.offset = offset;
+    s.bytes_of_clear_data = (uint32_t(mp4[p]) << 8) | mp4[p + 1];
+    s.bytes_of_protected_data = be32(mp4, p + 2);
+    s.key_index = 1;
+    offset += s.bytes_of_clear_data + s.bytes_of_protected_data;
+    p += 6;
+    subs.push_back(s);
+  }
+  return subs;
+}
+
+TEST(AV2ISOBMFFTest, SencSaizAndSaioDescribeTheEncryptedSample) {
+  auto ks = keyspec_from_json(kConstIvKeyspec, "test_ks_sai");
+  ASSERT_TRUE(ks.has_value());
+  const auto clear = mux_with_keyspec(single_cvs_stream(), std::nullopt, false, "test_sai_clear");
+  const auto enc = mux_with_keyspec(single_cvs_stream(), ks, false, "test_sai_enc");
+  ASSERT_FALSE(clear.empty());
+  ASSERT_FALSE(enc.empty());
+
+  const auto senc = find_all_fourcc(enc, "senc");
+  const auto saio = find_all_fourcc(enc, "saio");
+  const auto saiz = find_all_fourcc(enc, "saiz");
+  ASSERT_EQ(senc.size(), 1u);
+  ASSERT_EQ(saio.size(), 1u);
+  ASSERT_EQ(saiz.size(), 1u);
+
+  // saio: version 1, one entry, pointing at the first entry of the senc box (absolute offset).
+  EXPECT_EQ(enc[saio[0] + 4], 1);
+  EXPECT_EQ(be32(enc, saio[0] + 8), 1u);
+  EXPECT_EQ(be64(enc, saio[0] + 12), senc[0] + 12);
+
+  const std::vector<Subsample> subs = read_senc_v0_constant_iv(enc, senc[0]);
+  ASSERT_FALSE(subs.empty());
+  // saiz: version 0, every sample has the same size: subsample_count and its entries.
+  EXPECT_EQ(enc[saiz[0] + 4], 0);
+  EXPECT_EQ(enc[saiz[0] + 8], 2 + 6 * subs.size());
+  EXPECT_EQ(be32(enc, saiz[0] + 9), 1u);
+
+  // Decrypting the mdat sample with the senc subsamples gives the clear sample back.
+  std::vector<uint8_t> sample = first_mdat_payload(enc);
+  const Key& key = ks->key_at(0);
+  ASSERT_TRUE(cbcs_crypt_sample(key.cek, *key.constant_iv, {1, 9}, subs, sample, false));
+  EXPECT_EQ(sample, first_mdat_payload(clear));
+}
+
+TEST(AV2ISOBMFFTest, FragmentSaioIsRelativeToTheMoof) {
+  auto ks = keyspec_from_json(kConstIvKeyspec, "test_ks_fsai");
+  ASSERT_TRUE(ks.has_value());
+  const auto clear =
+    mux_with_keyspec(single_cvs_stream(), std::nullopt, false, "test_fsai_clear", true);
+  const auto enc = mux_with_keyspec(single_cvs_stream(), ks, false, "test_fsai_enc", true);
+  ASSERT_FALSE(enc.empty());
+
+  const auto moof = find_all_fourcc(enc, "moof");
+  const auto senc = find_all_fourcc(enc, "senc");
+  const auto saio = find_all_fourcc(enc, "saio");
+  ASSERT_EQ(moof.size(), 1u);
+  ASSERT_EQ(senc.size(), 1u);
+  ASSERT_EQ(saio.size(), 1u);
+  EXPECT_EQ(be64(enc, saio[0] + 12), senc[0] + 12 - (moof[0] - 4));
+
+  const std::vector<Subsample> subs = read_senc_v0_constant_iv(enc, senc[0]);
+  std::vector<uint8_t> sample = first_mdat_payload(enc);
+  const Key& key = ks->key_at(0);
+  ASSERT_TRUE(cbcs_crypt_sample(key.cek, *key.constant_iv, {1, 9}, subs, sample, false));
+  EXPECT_EQ(sample, first_mdat_payload(clear));
+}
+
+TEST(AV2ISOBMFFTest, SamplesDifferingFromTheClearDefaultAreMappedToASeigGroup) {
+  auto ks = keyspec_from_json(R"({
+    "keys": [{"kid": "00000000000000000000000000000201",
+              "cek": "00000000000000000000000000000300",
+              "constant_iv": "000102030405060708090a0b0c0d0e0f"}],
+    "layer_key_association": [{"protected": false},
+                              {"xlayer_id": 0, "protected": true,
+                               "kid": "00000000000000000000000000000201"}]
+  })",
+                              "test_ks_seig");
+  ASSERT_TRUE(ks.has_value());
+  const auto enc = mux_with_keyspec(single_cvs_stream(), ks, false, "test_seig");
+  ASSERT_FALSE(enc.empty());
+  EXPECT_EQ(find_all_fourcc(enc, "seig").size(), 2u);  // the sgpd and the sbgp grouping type
+  EXPECT_EQ(find_all_fourcc(enc, "sgpd").size(), 1u);
+  EXPECT_EQ(find_all_fourcc(enc, "sbgp").size(), 1u);
+  EXPECT_EQ(find_all_fourcc(enc, "senc").size(), 1u);
+}
+
+TEST(AV2ISOBMFFTest, KeyspecPsshBoxesAreWrittenToTheMovie) {
+  auto ks = keyspec_from_json(R"({
+    "keys": [{"kid": "00000000000000000000000000000201",
+              "cek": "00000000000000000000000000000300",
+              "constant_iv": "000102030405060708090a0b0c0d0e0f"}],
+    "layer_key_association": [{"protected": true, "kid": "00000000000000000000000000000201"}],
+    "pssh": [{"system_id": "edef8ba979d64acea3c827dcd51d21ed",
+              "kids": ["00000000000000000000000000000201"], "data": "cafe"}]
+  })",
+                              "test_ks_pssh");
+  ASSERT_TRUE(ks.has_value());
+  const auto enc = mux_with_keyspec(single_cvs_stream(), ks, false, "test_pssh");
+  ASSERT_FALSE(enc.empty());
+  const auto pssh = find_all_fourcc(enc, "pssh");
+  ASSERT_EQ(pssh.size(), 1u);
+  EXPECT_EQ(enc[pssh[0] + 4], 1);  // version 1: lists the KIDs
+  EXPECT_EQ(enc[pssh[0] + 8], 0xed);
+  EXPECT_EQ(be32(enc, pssh[0] + 24), 1u);  // KID_count
+  EXPECT_EQ(enc[pssh[0] + 28 + 15], 0x01);
+  EXPECT_EQ(be32(enc, pssh[0] + 44), 2u);  // DataSize
+  EXPECT_EQ(enc[pssh[0] + 48], 0xca);
 }
 
 TEST(AV2ISOBMFFTest, KeyspecWithoutCatchAllFailsToMux) {

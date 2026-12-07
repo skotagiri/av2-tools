@@ -43,4 +43,15 @@ bool cbcs_crypt_sample(const AesBlock& key, const AesBlock& iv, const CbcsPatter
                        const std::vector<Subsample>& subsamples, std::vector<uint8_t>& sample,
                        bool encrypt, std::string* error = nullptr);
 
+// Key and IV of one multi_subindex entry.
+struct KeyIv {
+  AesBlock key{};
+  AesBlock iv{};
+};
+
+// Multi-key variant: a subsample is encrypted with keys[key_index - 1].
+bool cbcs_crypt_sample(const std::vector<KeyIv>& keys, const CbcsPattern& pattern,
+                       const std::vector<Subsample>& subsamples, std::vector<uint8_t>& sample,
+                       bool encrypt, std::string* error = nullptr);
+
 }  // namespace av2_obu

@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -28,8 +29,12 @@ inline uint32_t pack_layer(uint32_t xlayer_id, uint32_t mlayer_id) {
   return (xlayer_id << 3) | mlayer_id;
 }
 
-// 1-based key index for the tile data of a layer (multi_subindex). The default uses key 1.
-using LayerKeyPolicy = std::function<uint32_t(uint32_t xlayer_id, uint32_t mlayer_id)>;
+// Chooses the key of a tile group OBU from its layer ids and its index within the frame. Sets
+// `key_index` to the 1-based key (multi_subindex), or leaves it empty to keep the OBU clear.
+// Returns false, with `error` set, to fail the sample. The default uses key 1 everywhere.
+using LayerKeyPolicy = std::function<bool(uint32_t xlayer_id, uint32_t mlayer_id,
+                                          uint32_t tlayer_id, uint32_t tile_group_idx,
+                                          std::optional<uint32_t>& key_index, std::string& error)>;
 
 // Turns the length-delimited OBUs of samples (leb128 num_bytes_in_obu, OBU header, payload) into
 // the ObuSpans the subsample mapper needs: every tile of a tile group OBU is a protected range.
@@ -49,6 +54,7 @@ public:
 private:
   TileGroupParser parser_;
   LayerKeyPolicy key_policy_;
+  uint32_t tile_group_idx_ = 0;  // index of the previous tile group OBU in its frame
 };
 
 }  // namespace av2_obu
