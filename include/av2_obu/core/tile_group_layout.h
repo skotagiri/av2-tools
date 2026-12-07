@@ -54,6 +54,11 @@ public:
   bool parse(const std::vector<uint8_t>& payload, OBUType obu_type, const FrameHeaderContext& ids,
              TileGroupLayout& out, std::string* error = nullptr);
 
+  // Parses one TIP frame OBU (a bare frame_header(1)) and applies its reference update. TIP
+  // frames carry no tile data.
+  bool parse_tip(const std::vector<uint8_t>& payload, OBUType obu_type,
+                 const FrameHeaderContext& ids, std::string* error = nullptr);
+
   const DecoderRefState& refs() const { return refs_; }
   const FrameHeaderLayout& frame() const { return frame_; }
 
