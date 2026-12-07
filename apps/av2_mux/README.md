@@ -58,3 +58,8 @@ Needs a build with `BUILD_ENCRYPTION_TOOLS=ON`. The JSON file holds `scheme` (`c
 
 Each rule set needs a catch-all rule (no layer fields). The one that covers sample 0 sets the track
 default in `tenc`. Samples whose protection differs get `seig` sample groups.
+
+All container metadata of an encrypted file (`sinf`/`tenc`, `seig` groups, `senc`, `saiz`, `saio`
+and the offsets between them) is written by libisomedia, pinned in the top-level `CMakeLists.txt`.
+A track can mix keys whose IV sizes are 8 and 16 bytes only if one of them uses a constant IV: a
+`senc` box holds a single per-sample IV size.

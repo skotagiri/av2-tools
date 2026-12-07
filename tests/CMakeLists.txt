@@ -54,6 +54,11 @@ if(BUILD_ENCRYPTION_TOOLS)
     SOURCES core/test_sample_encryptor.cpp LIBS av2_cenc)
   av2_add_test(test_sample_decryptor SampleDecryptorTests
     SOURCES core/test_sample_decryptor.cpp LIBS av2_cenc)
+  # Real-stream cbcs validation; a case is skipped, with its reason, when AV2_CONTENT_DIR does not
+  # hold its stream.
+  av2_add_test(test_cenc_content CencContentTests
+    SOURCES core/test_cenc_content.cpp
+    LIBS av2_mux_impl av2_demux_impl av2_cenc libisomediafile)
   av2_add_test(test_mp4_protection Mp4ProtectionTests
     SOURCES core/test_mp4_protection.cpp
     LIBS av2_mux_impl av2_cenc libisomediafile)
