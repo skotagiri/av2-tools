@@ -201,6 +201,7 @@ if(BUILD_CONTAINER_TOOLS)
       src/cenc/cbcs_cipher.cpp
       src/cenc/subsample_mapper.cpp
       src/cenc/sample_aux_info.cpp
+      src/cenc/sample_decryptor.cpp
       src/cenc/sample_encryptor.cpp
       src/cenc/sample_spans.cpp
     )

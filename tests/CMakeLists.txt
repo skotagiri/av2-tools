@@ -358,4 +358,31 @@ if(BUILD_ENCRYPTION_TOOLS)
     $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -g -O0>
     $<$<CXX_COMPILER_ID:MSVC>:/W4 /Od>
   )
+
+  add_executable(test_sample_decryptor
+    core/test_sample_decryptor.cpp
+  )
+
+  target_link_libraries(test_sample_decryptor
+    PRIVATE
+      av2_cenc
+      gtest_main
+      gtest
+  )
+
+  target_include_directories(test_sample_decryptor
+    PRIVATE
+      ${CMAKE_SOURCE_DIR}/apps/av2_mux
+      ${CMAKE_SOURCE_DIR}/include
+  )
+
+  add_test(NAME SampleDecryptorTests COMMAND test_sample_decryptor)
+
+  set_property(TARGET test_sample_decryptor PROPERTY CXX_STANDARD 17)
+  set_property(TARGET test_sample_decryptor PROPERTY CXX_STANDARD_REQUIRED ON)
+
+  target_compile_options(test_sample_decryptor PRIVATE
+    $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -g -O0>
+    $<$<CXX_COMPILER_ID:MSVC>:/W4 /Od>
+  )
 endif()
