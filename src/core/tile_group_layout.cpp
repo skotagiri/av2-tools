@@ -108,4 +108,21 @@ bool TileGroupParser::parse(const std::vector<uint8_t>& payload, OBUType obu_typ
   }
 }
 
+bool TileGroupParser::parse_tip(const std::vector<uint8_t>& payload, OBUType obu_type,
+                                const FrameHeaderContext& ids, std::string* error) {
+  try {
+    BitstreamReader br(payload);
+    FrameHeaderLayout layout;
+    if (!parse_frame_header_layout(br, obu_type, ids, sh_, refs_, layout, error))
+      return false;
+    refs_.refresh(layout.info.refresh_frame_flags, layout.slot);
+    in_frame_ = false;
+    return true;
+  } catch (const std::exception& e) {
+    if (error)
+      *error = e.what();
+    return false;
+  }
+}
+
 }  // namespace av2_obu
