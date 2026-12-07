@@ -14,7 +14,7 @@
 #include <string>
 #include <vector>
 
-#include "subsample_mapper.h"
+#include <av2_cenc/subsample_mapper.h>
 
 namespace av2_obu {
 namespace {

@@ -190,6 +190,29 @@ if(BUILD_ENCRYPTION_TOOLS)
   find_package(OpenSSL REQUIRED) # AES-CBC for the cbcs scheme
 endif()
 
+# ---- Library (common encryption: keyspec, cbcs cipher, subsamples, sample auxiliary info) ----
+if(BUILD_CONTAINER_TOOLS)
+  add_library(av2_cenc STATIC src/cenc/protection.cpp)
+  target_include_directories(av2_cenc PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_link_libraries(av2_cenc PUBLIC av2_obu)
+  target_compile_features(av2_cenc PUBLIC cxx_std_17)
+  if(BUILD_ENCRYPTION_TOOLS)
+    target_sources(av2_cenc PRIVATE
+      src/cenc/cbcs_cipher.cpp
+      src/cenc/subsample_mapper.cpp
+      src/cenc/sample_aux_info.cpp
+      src/cenc/sample_decryptor.cpp
+      src/cenc/sample_encryptor.cpp
+      src/cenc/sample_spans.cpp
+    )
+    target_link_libraries(av2_cenc PRIVATE OpenSSL::Crypto)
+  endif()
+  target_compile_options(av2_cenc PRIVATE
+    $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic>
+    $<$<CXX_COMPILER_ID:MSVC>:/W4>
+  )
+endif()
+
 if(BUILD_CONTAINER_TOOLS)
   message(STATUS "Building container tools (av2_mux / av2_demux) with libisomedia")
 

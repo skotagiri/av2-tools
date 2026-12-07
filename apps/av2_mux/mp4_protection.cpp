@@ -17,7 +17,7 @@
 
 #include "mp4_writer.h"
 #include "mux_log.h"
-#include "sample_aux_info.h"
+#include <av2_cenc/sample_aux_info.h>
 
 extern "C" {
 #include "MP4Atoms.h"

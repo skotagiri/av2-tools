@@ -17,7 +17,7 @@
 #include <vector>
 
 #include "colr_info.h"
-#include "protection.h"
+#include <av2_cenc/protection.h>
 #include <av2_obu/core/obu_parser.h>
 
 namespace av2_obu {

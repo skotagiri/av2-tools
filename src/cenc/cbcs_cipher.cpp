@@ -9,7 +9,7 @@
  * aomedia.org/license/patent-license/.
  */
 
-#include "cbcs_cipher.h"
+#include <av2_cenc/cbcs_cipher.h>
 
 #include <algorithm>
 #include <memory>

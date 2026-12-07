@@ -9,7 +9,7 @@
  * aomedia.org/license/patent-license/.
  */
 
-#include "sample_aux_info.h"
+#include <av2_cenc/sample_aux_info.h>
 
 #include <algorithm>
 #include <set>

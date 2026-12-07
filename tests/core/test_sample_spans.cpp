@@ -15,7 +15,7 @@
 #include <string>
 #include <vector>
 
-#include "sample_spans.h"
+#include <av2_cenc/sample_spans.h>
 #include <av2_obu/core/av2_sequence_header.h>
 #include <av2_obu/core/bitstream_writer.h>
 

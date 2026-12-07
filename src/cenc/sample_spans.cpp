@@ -9,7 +9,7 @@
  * aomedia.org/license/patent-license/.
  */
 
-#include "sample_spans.h"
+#include <av2_cenc/sample_spans.h>
 
 #include <av2_obu/core/av2_types.h>
 #include <av2_obu/core/bitstream_reader.h>

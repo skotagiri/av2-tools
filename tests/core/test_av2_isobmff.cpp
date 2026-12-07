@@ -34,7 +34,7 @@
 #include "colr_info.h"
 #include "frame_header_helpers.h"
 #include "mux_strategy.h"
-#include "protection.h"
+#include <av2_cenc/protection.h>
 
 namespace av2_obu {
 namespace {

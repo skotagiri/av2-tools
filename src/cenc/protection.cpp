@@ -9,14 +9,14 @@
  * aomedia.org/license/patent-license/.
  */
 
-#include "protection.h"
+#include <av2_cenc/protection.h>
 
 #include <fstream>
 #include <stdexcept>
 
 #include <nlohmann/json.hpp>
 
-#include "mux_log.h"
+#include <av2_obu/core/logging.h>
 
 namespace av2_obu {
 
@@ -232,7 +232,7 @@ const Key* ProtectionStrategy::get_decryption_info(const Bytes16& kid) const {
 std::optional<ProtectionStrategy> load_keyspec(const std::string& spec_path) {
   ProtectionStrategy ps;
   if (auto err = ps.parse_specification(spec_path)) {
-    MUX_ERROR("{}", *err);
+    LIB_ERROR("{}", *err);
     return std::nullopt;
   }
   return ps;

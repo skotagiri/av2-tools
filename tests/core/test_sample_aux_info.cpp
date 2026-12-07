@@ -14,7 +14,7 @@
 #include <fstream>
 #include <string>
 
-#include "sample_aux_info.h"
+#include <av2_cenc/sample_aux_info.h>
 
 namespace av2_obu {
 namespace {

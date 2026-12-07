@@ -24,8 +24,8 @@
 
 #include "av2_codec_config.h"
 #include "colr_info.h"
-#include "protection.h"
-#include "sample_encryptor.h"
+#include <av2_cenc/protection.h>
+#include <av2_cenc/sample_encryptor.h>
 
 namespace av2_obu {
 
