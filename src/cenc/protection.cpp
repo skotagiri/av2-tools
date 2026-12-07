@@ -85,7 +85,8 @@ std::string quad_str(uint8_t x, uint8_t m, uint8_t t, uint8_t tg) {
 
 std::optional<std::string> ProtectionStrategy::parse_specification(const std::string& spec_path) {
   keys_.clear();
-  rules_.clear();
+  associations_.clear();
+  rotation_.clear();
   pssh_.clear();
   try {
     std::ifstream f(spec_path);
@@ -128,38 +129,107 @@ std::optional<std::string> ProtectionStrategy::parse_specification(const std::st
       keys_.push_back(k);
     }
 
-    if (!doc.contains("layer_key_association") || !doc["layer_key_association"].is_array())
-      throw ParseError("'layer_key_association' must be an array");
-    for (const json& jr : doc["layer_key_association"]) {
-      LayerRule r;
-      r.xlayer_id = opt_layer(jr, "xlayer_id");
-      r.mlayer_id = opt_layer(jr, "mlayer_id");
-      r.tlayer_id = opt_layer(jr, "tlayer_id");
-      r.tile_group_idx = opt_layer(jr, "tile_group_idx");
-      if (!r.xlayer_id && (r.mlayer_id || r.tlayer_id || r.tile_group_idx))
-        throw ParseError("mlayer_id/tlayer_id/tile_group_idx require xlayer_id");
-      r.mask = static_cast<uint8_t>((r.xlayer_id ? 8 : 0) | (r.mlayer_id ? 4 : 0) |
-                                    (r.tlayer_id ? 2 : 0) | (r.tile_group_idx ? 1 : 0));
-      for (uint8_t b = r.mask; b; b &= b - 1) ++r.specificity;
+    auto parse_rules = [&](const json& arr) {
+      if (!arr.is_array()) throw ParseError("layer key association rules must be an array");
+      std::vector<LayerRule> rules;
+      for (const json& jr : arr) {
+        LayerRule r;
+        r.xlayer_id = opt_layer(jr, "xlayer_id");
+        r.mlayer_id = opt_layer(jr, "mlayer_id");
+        r.tlayer_id = opt_layer(jr, "tlayer_id");
+        r.tile_group_idx = opt_layer(jr, "tile_group_idx");
+        if (!r.xlayer_id && (r.mlayer_id || r.tlayer_id || r.tile_group_idx))
+          throw ParseError("mlayer_id/tlayer_id/tile_group_idx require xlayer_id");
+        r.mask = static_cast<uint8_t>((r.xlayer_id ? 8 : 0) | (r.mlayer_id ? 4 : 0) |
+                                      (r.tlayer_id ? 2 : 0) | (r.tile_group_idx ? 1 : 0));
+        for (uint8_t b = r.mask; b; b &= b - 1) ++r.specificity;
 
-      if (!jr.contains("protected") || !jr["protected"].is_boolean())
-        throw ParseError("rule needs boolean 'protected'");
-      r.is_protected = jr["protected"].get<bool>();
-      if (r.is_protected) {
-        if (!jr.contains("kid")) throw ParseError("protected rule needs kid");
-        Bytes16 kid = parse_hex16(jr["kid"], "rule kid");
-        const Key* k = get_decryption_info(kid);
-        if (!k) throw ParseError("rule references unknown kid");
-        r.key_idx = static_cast<size_t>(k - keys_.data());
-      } else if (jr.contains("kid")) {
-        throw ParseError("rule with protected=false must not set kid");
+        if (!jr.contains("protected") || !jr["protected"].is_boolean())
+          throw ParseError("rule needs boolean 'protected'");
+        r.is_protected = jr["protected"].get<bool>();
+        if (r.is_protected) {
+          if (!jr.contains("kid")) throw ParseError("protected rule needs kid");
+          Bytes16 kid = parse_hex16(jr["kid"], "rule kid");
+          const Key* k = get_decryption_info(kid);
+          if (!k) throw ParseError("rule references unknown kid");
+          r.key_idx = static_cast<size_t>(k - keys_.data());
+        } else if (jr.contains("kid")) {
+          throw ParseError("rule with protected=false must not set kid");
+        }
+
+        for (const LayerRule& o : rules)
+          if (o.mask == r.mask && o.xlayer_id == r.xlayer_id && o.mlayer_id == r.mlayer_id &&
+              o.tlayer_id == r.tlayer_id && o.tile_group_idx == r.tile_group_idx)
+            throw ParseError("duplicate layer key association pattern");
+        rules.push_back(r);
+      }
+      return rules;
+    };
+
+    const bool single = doc.contains("layer_key_association");
+    if (single == doc.contains("layer_key_associations"))
+      throw ParseError("set exactly one of 'layer_key_association' and 'layer_key_associations'");
+    if (single) {
+      if (doc.contains("key_rotation"))
+        throw ParseError("'key_rotation' needs 'layer_key_associations'");
+      associations_.push_back({0, parse_rules(doc["layer_key_association"])});
+      rotation_.push_back({0, std::nullopt, 0});
+    } else {
+      const json& ja = doc["layer_key_associations"];
+      if (!ja.is_array() || ja.empty())
+        throw ParseError("'layer_key_associations' must be a non-empty array");
+      for (const json& j : ja) {
+        if (!j.contains("id") || !j["id"].is_number_unsigned())
+          throw ParseError("association needs an unsigned 'id'");
+        const uint32_t id = j["id"].get<uint32_t>();
+        for (const Association& a : associations_)
+          if (a.id == id) throw ParseError("duplicate association id " + std::to_string(id));
+        if (!j.contains("rules")) throw ParseError("association needs 'rules'");
+        associations_.push_back({id, parse_rules(j["rules"])});
       }
 
-      for (const LayerRule& o : rules_)
-        if (o.mask == r.mask && o.xlayer_id == r.xlayer_id && o.mlayer_id == r.mlayer_id &&
-            o.tlayer_id == r.tlayer_id && o.tile_group_idx == r.tile_group_idx)
-          throw ParseError("duplicate layer_key_association pattern");
-      rules_.push_back(r);
+      if (!doc.contains("key_rotation")) {
+        if (associations_.size() != 1)
+          throw ParseError("several associations need a 'key_rotation' block");
+        rotation_.push_back({0, std::nullopt, 0});
+      } else {
+        const json& jr = doc["key_rotation"];
+        if (!jr.is_array() || jr.empty())
+          throw ParseError("'key_rotation' must be a non-empty array");
+        for (size_t i = 0; i < jr.size(); ++i) {
+          const json& e = jr[i];
+          if (!e.contains("samples") || !e["samples"].contains("from") ||
+              !e["samples"]["from"].is_number_unsigned())
+            throw ParseError("key_rotation entry needs samples.from");
+          RotationRange r;
+          r.from = e["samples"]["from"].get<uint64_t>();
+          if (e["samples"].contains("to")) {
+            if (!e["samples"]["to"].is_number_unsigned())
+              throw ParseError("samples.to must be an unsigned integer");
+            r.to = e["samples"]["to"].get<uint64_t>();
+            if (*r.to < r.from) throw ParseError("samples.to is below samples.from");
+          } else if (i + 1 != jr.size()) {
+            throw ParseError("only the last key_rotation range may omit samples.to");
+          }
+          if (!e.contains("layer_key_association_id") ||
+              !e["layer_key_association_id"].is_number_unsigned())
+            throw ParseError("key_rotation entry needs layer_key_association_id");
+          const uint32_t id = e["layer_key_association_id"].get<uint32_t>();
+          bool found = false;
+          for (size_t a = 0; a < associations_.size() && !found; ++a) {
+            if (associations_[a].id == id) {
+              r.assoc = a;
+              found = true;
+            }
+          }
+          if (!found) throw ParseError("unknown layer_key_association_id " + std::to_string(id));
+          const uint64_t expected = rotation_.empty() ? 0 : *rotation_.back().to + 1;
+          if (r.from != expected)
+            throw ParseError("key_rotation ranges must be contiguous from sample 0 (expected "
+                             "samples.from " + std::to_string(expected) + ")");
+          rotation_.push_back(r);
+        }
+      }
     }
 
     if (doc.contains("pssh")) {
@@ -178,22 +248,36 @@ std::optional<std::string> ProtectionStrategy::parse_specification(const std::st
     }
   } catch (const json::exception& e) {
     keys_.clear();
-    rules_.clear();
+    associations_.clear();
+    rotation_.clear();
     pssh_.clear();
     return std::string("keyspec JSON error: ") + e.what();
   } catch (const ParseError& e) {
     keys_.clear();
-    rules_.clear();
+    associations_.clear();
+    rotation_.clear();
     pssh_.clear();
     return std::string("keyspec error: ") + e.what();
   }
   return std::nullopt;
 }
 
-bool ProtectionStrategy::get_protection_info(uint8_t x, uint8_t m, uint8_t t, uint8_t tg,
-                                             EncryptionSettings& out, std::string& err) const {
+bool ProtectionStrategy::get_protection_info(uint64_t sample_index, uint8_t x, uint8_t m,
+                                             uint8_t t, uint8_t tg, EncryptionSettings& out,
+                                             std::string& err) const {
+  const Association* assoc = nullptr;
+  for (const RotationRange& r : rotation_) {
+    if (r.from <= sample_index && (!r.to || sample_index <= *r.to)) {
+      assoc = &associations_[r.assoc];
+      break;
+    }
+  }
+  if (!assoc) {
+    err = "no key_rotation range covers sample " + std::to_string(sample_index);
+    return false;
+  }
   const LayerRule* best = nullptr;
-  for (const LayerRule& r : rules_) {
+  for (const LayerRule& r : assoc->rules) {
     if (r.xlayer_id && *r.xlayer_id != x) continue;
     if (r.mlayer_id && *r.mlayer_id != m) continue;
     if (r.tlayer_id && *r.tlayer_id != t) continue;
@@ -203,8 +287,8 @@ bool ProtectionStrategy::get_protection_info(uint8_t x, uint8_t m, uint8_t t, ui
       best = &r;
   }
   if (!best) {
-    err = "no keyspec rule matches x:m:t:tg = " + quad_str(x, m, t, tg) +
-          "; add a catch-all rule (protected=false to leave clear)";
+    err = "no keyspec rule matches x:m:t:tg = " + quad_str(x, m, t, tg) + " in association " +
+          std::to_string(assoc->id) + "; add a catch-all rule (protected=false to leave clear)";
     return false;
   }
   out.is_protected = best->is_protected;
@@ -213,7 +297,11 @@ bool ProtectionStrategy::get_protection_info(uint8_t x, uint8_t m, uint8_t t, ui
 }
 
 bool ProtectionStrategy::get_default_protection(EncryptionSettings& out, std::string& err) const {
-  for (const LayerRule& r : rules_) {
+  if (rotation_.empty()) {
+    err = "keyspec is not loaded";
+    return false;
+  }
+  for (const LayerRule& r : associations_[rotation_.front().assoc].rules) {
     if (r.mask != 0) continue;
     out.is_protected = r.is_protected;
     out.key = r.is_protected ? &keys_[r.key_idx] : nullptr;

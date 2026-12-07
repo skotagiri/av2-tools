@@ -40,6 +40,8 @@ struct SampleEncryption {
 class SampleEncryptor {
 public:
   SampleEncryptor(const ProtectionStrategy& protection, const AV2SequenceHeader& sh);
+  SampleEncryptor(const SampleEncryptor&) = delete;  // the key policy captures `this`
+  SampleEncryptor& operator=(const SampleEncryptor&) = delete;
 
   void set_sequence_header(const AV2SequenceHeader& sh) { spans_.set_sequence_header(sh); }
   void set_sequence_header(uint32_t xlayer_id, const AV2SequenceHeader& sh) {
@@ -53,6 +55,7 @@ public:
 private:
   const ProtectionStrategy& protection_;
   SampleSpanBuilder spans_;
+  uint64_t sample_index_ = 0;      // index of the sample being encrypted, for key rotation
   std::vector<AesBlock> next_iv_;  // per key: the IV the next sample using it gets
 };
 
