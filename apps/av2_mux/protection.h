@@ -64,6 +64,11 @@ class ProtectionStrategy {
   // Demux side: key lookup by KID read from the container.
   const Key* get_decryption_info(const Bytes16& kid) const;
 
+  // 0-based position of a key returned by this strategy.
+  size_t key_index(const Key* key) const { return static_cast<size_t>(key - keys_.data()); }
+  const Key& key_at(size_t i) const { return keys_[i]; }
+  size_t key_count() const { return keys_.size(); }
+
   uint8_t crypt_blocks() const { return crypt_; }
   uint8_t skip_blocks() const { return skip_; }
 

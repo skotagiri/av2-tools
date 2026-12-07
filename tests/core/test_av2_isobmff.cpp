@@ -377,6 +377,36 @@ std::vector<uint8_t> make_clk_obu(uint8_t xlayer_id = 0, uint32_t order_hint = 0
   return wrap_annexb_obu(OBUType::CLK, bw.bytes(), 0, 0, xlayer_id, xlayer_id != 0);
 }
 
+// A CLK frame whose header the tile layout parser can follow under make_seq_header_obu's default
+// sequence (176x144, 8-bit, 128x128 superblocks, no coding tools), then `tile_bytes` of tile data.
+std::vector<uint8_t> make_decodable_clk_obu(uint8_t xlayer_id = 0, size_t tile_bytes = 40,
+                                            bool two_sb_rows = true) {
+  BitstreamWriter bw;
+  bw.write_bit(1);      // is_first_tile_group
+  write_uvlc(bw, 0);    // cur_mfh_id
+  write_uvlc(bw, 0);    // seq_header_id_in_frame_header
+  bw.write_bit(1);      // immediate_output_frame
+  bw.write_bit(0);      // frame_size_override_flag
+  bw.write_bits(0, 8);  // order_hint
+  bw.write_bit(0);      // allow_intrabc
+  bw.write_bit(0);      // disable_cdf_update
+  bw.write_bit(1);      // uniform_tile_spacing_flag
+  bw.write_bit(0);      // increment_tile_cols_log2: stay at one tile column
+  if (two_sb_rows)
+    bw.write_bit(0);    // increment_tile_rows_log2: stay at one tile row
+  bw.write_bits(100, 8);  // base_q_idx
+  bw.write_bit(0);      // segmentation_enabled
+  bw.write_bit(0);      // using_qmatrix
+  bw.write_bit(0);      // delta_q_present
+  bw.write_bits(0, 2);  // apply_deblocking_filter[0..1]
+  bw.write_bit(1);      // tx_mode_select
+  bw.write_bits(0, 2);  // reduced_tx_set
+  bw.byte_align();
+  for (size_t i = 0; i < tile_bytes; ++i)
+    bw.write_bits(0xC0 + i, 8);
+  return wrap_annexb_obu(OBUType::CLK, bw.bytes(), 0, 0, xlayer_id, xlayer_id != 0);
+}
+
 std::vector<uint8_t> make_inter_tile_group_obu(uint8_t xlayer_id = 0, uint32_t order_hint = 1) {
   BitstreamWriter bw;
   bw.write_bit(1);      // is_first_tile_group = 1
@@ -701,7 +731,7 @@ TEST(AV2ISOBMFFTest, PixiBoxAndCodecsStringDerivation) {
   // Codecs string matches av2-isobmff #codecsparam example (with av2E 4CC)
   auto colr_opt = extract_colr_info(parser);
   ASSERT_TRUE(colr_opt.has_value());
-  const auto* first_sh = dynamic_cast<const SequenceHeaderOBU*>(parser.obus()[1].get());
+  const auto* first_sh = dynamic_cast<const av2_obu::SequenceHeaderOBU*>(parser.obus()[1].get());
   ASSERT_NE(first_sh, nullptr);
   std::string codecs = build_codecs_string("av2E", first_sh->sequence_header(), pixi, *colr_opt);
   EXPECT_EQ(codecs, "av2E.0.04M.10.4.22.09.16.09.0");
@@ -971,7 +1001,7 @@ TEST(AV2ISOBMFFTest, MultiCVSOutOfBandRoundTrip) {
   ASSERT_EQ(demux_parser.temporal_units()[0].obus().size(), 2u);
   EXPECT_EQ(demux_parser.temporal_units()[0].obus()[0]->type(), OBUType::SEQUENCE_HEADER);
   const auto* sh0 =
-      dynamic_cast<const SequenceHeaderOBU*>(demux_parser.temporal_units()[0].obus()[0]);
+      dynamic_cast<const av2_obu::SequenceHeaderOBU*>(demux_parser.temporal_units()[0].obus()[0]);
   ASSERT_NE(sh0, nullptr);
   EXPECT_EQ(sh0->sequence_header().max_frame_width_minus_1, 175u);
   EXPECT_EQ(sh0->sequence_header().max_frame_height_minus_1, 143u);
@@ -979,7 +1009,7 @@ TEST(AV2ISOBMFFTest, MultiCVSOutOfBandRoundTrip) {
   ASSERT_EQ(demux_parser.temporal_units()[1].obus().size(), 2u);
   EXPECT_EQ(demux_parser.temporal_units()[1].obus()[0]->type(), OBUType::SEQUENCE_HEADER);
   const auto* sh1 =
-      dynamic_cast<const SequenceHeaderOBU*>(demux_parser.temporal_units()[1].obus()[0]);
+      dynamic_cast<const av2_obu::SequenceHeaderOBU*>(demux_parser.temporal_units()[1].obus()[0]);
   ASSERT_NE(sh1, nullptr);
   EXPECT_EQ(sh1->sequence_header().max_frame_width_minus_1, 159u);
   EXPECT_EQ(sh1->sequence_header().max_frame_height_minus_1, 119u);
@@ -1311,7 +1341,7 @@ std::vector<uint8_t> single_cvs_stream() {
   std::vector<uint8_t> stream;
   for (const auto& b :
        {make_td_obu(), make_seq_header_obu(0, 0, 1, 0, CHROMA_FORMAT_420, 1, 176, 144),
-        make_clk_obu(0, 0)}) {
+        make_decodable_clk_obu(0)}) {
     stream.insert(stream.end(), b.begin(), b.end());
   }
   return stream;
@@ -1379,7 +1409,7 @@ TEST(AV2ISOBMFFTest, ProtectedInBandSampleEntry) {
   EXPECT_EQ(std::string(mp4.begin() + frma + 4, mp4.begin() + frma + 8), "av2e");
 }
 
-TEST(AV2ISOBMFFTest, PerSampleIvCatchAllWritesIvSizeWithoutConstantIv) {
+TEST(AV2ISOBMFFTest, EightByteIvIsRejectedForCbcs) {
   auto ks = keyspec_from_json(R"({
     "keys": [{"kid": "00000000000000000000000000000203",
               "cek": "00000000000000000000000000000303",
@@ -1388,7 +1418,19 @@ TEST(AV2ISOBMFFTest, PerSampleIvCatchAllWritesIvSizeWithoutConstantIv) {
   })",
                               "test_ks_iv8");
   ASSERT_TRUE(ks.has_value());
-  const auto mp4 = mux_with_keyspec(single_cvs_stream(), ks, false, "test_prot_iv8");
+  EXPECT_TRUE(mux_with_keyspec(single_cvs_stream(), ks, false, "test_prot_iv8").empty());
+}
+
+TEST(AV2ISOBMFFTest, PerSampleIvCatchAllWritesIvSizeWithoutConstantIv) {
+  auto ks = keyspec_from_json(R"({
+    "keys": [{"kid": "00000000000000000000000000000203",
+              "cek": "00000000000000000000000000000303",
+              "per_sample_iv_size": 16, "iv": "00000000000000000000000000000004"}],
+    "layer_key_association": [{"protected": true, "kid": "00000000000000000000000000000203"}]
+  })",
+                              "test_ks_iv16");
+  ASSERT_TRUE(ks.has_value());
+  const auto mp4 = mux_with_keyspec(single_cvs_stream(), ks, false, "test_prot_iv16");
   ASSERT_FALSE(mp4.empty());
 
   const auto tenc = find_all_fourcc(mp4, "tenc");
@@ -1397,7 +1439,7 @@ TEST(AV2ISOBMFFTest, PerSampleIvCatchAllWritesIvSizeWithoutConstantIv) {
                           (uint32_t(mp4[tenc[0] - 2]) << 8) | mp4[tenc[0] - 1];
   EXPECT_EQ(box_size, 32u);
   EXPECT_EQ(mp4[tenc[0] + 4 + 6], 1);  // isProtected
-  EXPECT_EQ(mp4[tenc[0] + 4 + 7], 8);  // Per_Sample_IV_Size
+  EXPECT_EQ(mp4[tenc[0] + 4 + 7], 16);  // Per_Sample_IV_Size
 }
 
 TEST(AV2ISOBMFFTest, UnprotectedCatchAllWritesClearDefaults) {
@@ -1424,8 +1466,9 @@ TEST(AV2ISOBMFFTest, EverySampleEntryOfAMultiCvsStreamIsProtected) {
   std::vector<uint8_t> stream;
   for (const auto& b :
        {make_td_obu(), make_seq_header_obu(0, 0, 1, 0, CHROMA_FORMAT_420, 1, 176, 144),
-        make_clk_obu(0, 0), make_td_obu(),
-        make_seq_header_obu(0, 0, 1, 0, CHROMA_FORMAT_420, 1, 160, 120), make_clk_obu(0, 0)}) {
+        make_decodable_clk_obu(0), make_td_obu(),
+        make_seq_header_obu(0, 0, 1, 0, CHROMA_FORMAT_420, 1, 160, 120),
+        make_decodable_clk_obu(0, 40, /*two_sb_rows=*/false)}) {
     stream.insert(stream.end(), b.begin(), b.end());
   }
   auto ks = keyspec_from_json(kConstIvKeyspec, "test_ks_multi");
@@ -1435,6 +1478,29 @@ TEST(AV2ISOBMFFTest, EverySampleEntryOfAMultiCvsStreamIsProtected) {
 
   EXPECT_EQ(find_all_fourcc(mp4, "encv").size(), 2u);
   EXPECT_EQ(find_all_fourcc(mp4, "tenc").size(), 2u);
+}
+
+TEST(AV2ISOBMFFTest, SampleTileDataIsEncryptedInTheMdat) {
+  // The tile data is 0xC0, 0xC1, ... ; with the 1:9 pattern only its first 16 bytes change.
+  auto tile = [](size_t from, size_t to) {
+    std::vector<uint8_t> v;
+    for (size_t i = from; i < to; ++i)
+      v.push_back(static_cast<uint8_t>(0xC0 + i));
+    return v;
+  };
+  auto contains = [](const std::vector<uint8_t>& hay, const std::vector<uint8_t>& needle) {
+    return std::search(hay.begin(), hay.end(), needle.begin(), needle.end()) != hay.end();
+  };
+  const auto clear = mux_with_keyspec(single_cvs_stream(), std::nullopt, false, "test_enc_clear");
+  ASSERT_FALSE(clear.empty());
+  EXPECT_TRUE(contains(clear, tile(0, 16)));
+
+  auto ks = keyspec_from_json(kConstIvKeyspec, "test_ks_enc");
+  ASSERT_TRUE(ks.has_value());
+  const auto enc = mux_with_keyspec(single_cvs_stream(), ks, false, "test_enc_protected");
+  ASSERT_FALSE(enc.empty());
+  EXPECT_FALSE(contains(enc, tile(0, 16)));
+  EXPECT_TRUE(contains(enc, tile(16, 40)));
 }
 
 TEST(AV2ISOBMFFTest, KeyspecWithoutCatchAllFailsToMux) {

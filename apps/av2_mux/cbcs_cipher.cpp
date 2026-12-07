@@ -75,4 +75,22 @@ bool cbcs_crypt_sample(const AesBlock& key, const AesBlock& iv, const CbcsPatter
   return true;
 }
 
+bool cbcs_crypt_sample(const std::vector<KeyIv>& keys, const CbcsPattern& pattern,
+                       const std::vector<Subsample>& subsamples, std::vector<uint8_t>& sample,
+                       bool encrypt, std::string* error) {
+  for (const Subsample& s : subsamples) {
+    if (s.bytes_of_protected_data == 0)
+      continue;
+    if (s.key_index == 0 || s.key_index > keys.size()) {
+      if (error)
+        *error = "subsample refers to an unknown key";
+      return false;
+    }
+    const KeyIv& k = keys[s.key_index - 1];
+    if (!cbcs_crypt_sample(k.key, k.iv, pattern, {s}, sample, encrypt, error))
+      return false;
+  }
+  return true;
+}
+
 }  // namespace av2_obu
