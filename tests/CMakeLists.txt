@@ -52,6 +52,8 @@ if(BUILD_ENCRYPTION_TOOLS)
     SOURCES core/test_sample_spans.cpp LIBS av2_cenc)
   av2_add_test(test_sample_encryptor SampleEncryptorTests
     SOURCES core/test_sample_encryptor.cpp LIBS av2_cenc)
+  av2_add_test(test_sample_decryptor SampleDecryptorTests
+    SOURCES core/test_sample_decryptor.cpp LIBS av2_cenc)
   av2_add_test(test_mp4_protection Mp4ProtectionTests
     SOURCES core/test_mp4_protection.cpp
     LIBS av2_mux_impl av2_cenc libisomediafile)

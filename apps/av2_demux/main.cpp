@@ -9,10 +9,13 @@
  * aomedia.org/license/patent-license/.
  */
 
+#include <optional>
+
 #include <CLI/CLI.hpp>
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <spdlog/spdlog.h>
 
+#include <av2_cenc/protection.h>
 #include "av2_demuxer.h"
 #include <av2_obu/version.h>
 
@@ -22,11 +25,14 @@ int main(int argc, char** argv) {
 
   std::string input;
   std::string output;
+  std::string keyspec;
   bool verbose = false;
 
   app.add_option("input", input,
                  "Input MP4 file (must contain an 'av2E' or 'av2e' video track)")->required();
   app.add_option("-o,--output", output, "Output AV2 elementary bitstream (.obu)")->required();
+  app.add_option("--keyspec", keyspec,
+                 "JSON keyspec with the keys to decrypt a cbcs-protected track");
   app.add_flag("-v,--verbose", verbose, "Enable verbose/debug logging");
 
   CLI11_PARSE(app, argc, argv);
@@ -37,6 +43,12 @@ int main(int argc, char** argv) {
   spdlog::set_pattern("[%H:%M:%S.%e] [%^%l%$] %v");
 
   av2_obu::Av2Demuxer demuxer;
+  std::optional<av2_obu::ProtectionStrategy> keys;
+  if (!keyspec.empty()) {
+    keys = av2_obu::load_keyspec(keyspec);
+    if (!keys) return 1;
+    demuxer.set_keys(&*keys);
+  }
   if (!demuxer.demux(input, output)) {
     spdlog::error("Demuxing failed");
     return 1;

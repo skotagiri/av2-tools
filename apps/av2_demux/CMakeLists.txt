@@ -9,8 +9,14 @@ target_include_directories(av2_demux_impl
 target_link_libraries(av2_demux_impl
   PUBLIC
     av2_obu
+    av2_cenc
     libisomediafile
 )
+
+if(BUILD_ENCRYPTION_TOOLS)
+  target_sources(av2_demux_impl PRIVATE cenc_track.cpp)
+  target_compile_definitions(av2_demux_impl PUBLIC AV2_ENCRYPTION=1)
+endif()
 
 set_property(TARGET av2_demux_impl PROPERTY CXX_STANDARD 17)
 set_property(TARGET av2_demux_impl PROPERTY CXX_STANDARD_REQUIRED ON)
