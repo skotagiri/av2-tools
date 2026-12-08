@@ -48,18 +48,25 @@ bool layers_allow(const AV2SequenceHeader& sh, uint32_t mlayer, uint32_t tlayer,
          sh.MLayerDependencyMap[mlayer][s.mlayer_id];
 }
 
+struct Score {
+  uint32_t index = 0;
+  int32_t score = 0;
+  int32_t order_hint = 0;
+  int32_t distance = 0;
+  uint32_t base_q = 0;
+  uint32_t layer = 0;
+};
+
 struct Scores {
   uint32_t n = 0;
-  std::array<uint32_t, NUM_REF_FRAMES> index{};
-  std::array<int32_t, NUM_REF_FRAMES> score{};
-  std::array<int32_t, NUM_REF_FRAMES> order_hint{};
-  std::array<int32_t, NUM_REF_FRAMES> distance{};
-  std::array<uint32_t, NUM_REF_FRAMES> base_q{};
-  std::array<uint32_t, NUM_REF_FRAMES> layer{};
+  std::array<Score, NUM_REF_FRAMES> entries{};
+
+  void push(const Score& s) { entries[n++] = s; }
 
   bool new_score_or_dist(int32_t d, int32_t sc, uint32_t mlayer) const {
     for (uint32_t i = 0; i < n; i++) {
-      if (order_hint[i] == d && score[i] == sc && layer[i] == mlayer)
+      const Score& e = entries[i];
+      if (e.order_hint == d && e.score == sc && e.layer == mlayer)
         return false;
     }
     return true;
@@ -71,9 +78,9 @@ struct Scores {
     int32_t max_past = 0, max_future = 0;
     int32_t past_idx = 0, future_idx = 0;
     for (uint32_t i = 0; i < n; i++) {
-      if (base_q[i] < q_thresh)
+      if (entries[i].base_q < q_thresh)
         continue;
-      const int32_t d = distance[i];
+      const int32_t d = entries[i].distance;
       if (d > 0) {
         if (d > max_past) {
           max_past = d;
@@ -95,20 +102,6 @@ struct Scores {
     if (n_past > 0)
       return max_past >= max_future ? past_idx : future_idx;
     return -1;
-  }
-
-  void bubble_sort() {
-    for (uint32_t i = n; i-- > 1;) {
-      for (uint32_t j = 0; j < i; j++) {
-        if (score[j] > score[j + 1]) {
-          std::swap(index[j], index[j + 1]);
-          std::swap(score[j], score[j + 1]);
-          std::swap(order_hint[j], order_hint[j + 1]);
-          std::swap(distance[j], distance[j + 1]);
-          std::swap(base_q[j], base_q[j + 1]);
-        }
-      }
-    }
   }
 };
 
@@ -186,33 +179,29 @@ RefSelection get_ref_frames(const DecoderRefState& refs, const AV2SequenceHeader
     score -= static_cast<int32_t>(ref_ratio << 5);
     if (!sc.new_score_or_dist(d, score, s.mlayer_id))
       continue;
-    sc.index[sc.n] = i;
-    sc.score[sc.n] = score;
-    sc.order_hint[sc.n] = d;
-    sc.distance[sc.n] = disp_diff;
-    sc.base_q[sc.n] = q;
-    sc.layer[sc.n] = s.mlayer_id;
-    if (sc.n == 0) {
+    sc.push({i, score, d, disp_diff, q, s.mlayer_id});
+    if (sc.n == 1) {
       min_q = max_q = q;
     } else {
       min_q = std::min(q, min_q);
       max_q = std::max(q, max_q);
     }
-    sc.n++;
   }
 
   if (sc.n > REFS_PER_FRAME) {
     const int32_t unmapped = sc.unmapped_ref((max_q + min_q + 1) / 2);
     if (unmapped >= 0)
-      sc.score[unmapped] = 0x7fffffff;
+      sc.entries[unmapped].score = 0x7fffffff;
   }
-  sc.bubble_sort();
+  // Stable: equal scores keep slot order, as bubble_sort_ref_scores() requires.
+  std::stable_sort(sc.entries.begin(), sc.entries.begin() + sc.n,
+                   [](const Score& a, const Score& b) { return a.score < b.score; });
 
   RefSelection out;
   out.num_total_refs = std::min<uint32_t>(sc.n, sh.inter_config.ActiveNumRefFrames);
   for (uint32_t i = 0; i < out.num_total_refs; i++) {
-    out.ref_frame_idx[i] = sc.index[i];
-    out.score_distance[i] = sc.distance[i];
+    out.ref_frame_idx[i] = sc.entries[i].index;
+    out.score_distance[i] = sc.entries[i].distance;
   }
 
   if (check_res && !in.is_bridge) {
