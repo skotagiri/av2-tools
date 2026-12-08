@@ -25,3 +25,10 @@ cmake --build mybuild -j
 3. For every sample in decode order, writes a Temporal Delimiter (`{0x01, 0x08}`), injects `config_obu[]` at random access points (and the start of the stream) for `'av2E'`, and writes the sample OBUs.
 
 The result is a parseable AV2 elementary bitstream that round-trips through `av2_obu_tool`.
+
+## Decrypting a cbcs track (`--keyspec`)
+
+Needs a build with `BUILD_ENCRYPTION_TOOLS=ON`. Pass the keyspec JSON that holds the keys of the
+file (see the `av2_mux` README); the keys are looked up by KID. The protection and the per-sample
+encryption metadata are read through libisomedia from the track being demuxed. Without `--keyspec`
+an encrypted track is an error.
