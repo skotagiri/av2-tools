@@ -179,6 +179,37 @@ if(BUILD_PACKAGER AND NOT BUILD_CONTAINER_TOOLS)
   message(STATUS "BUILD_PACKAGER is deprecated; treating as BUILD_CONTAINER_TOOLS=ON")
   set(BUILD_CONTAINER_TOOLS ON)
 endif()
+option(BUILD_ENCRYPTION_TOOLS "Build encryption/decryption support using CENC spec" OFF)
+if(BUILD_ENCRYPTION_TOOLS AND NOT BUILD_CONTAINER_TOOLS)
+  message(STATUS "BUILD_ENCRYPTION_TOOLS is enabled; Automatically enabling BUILD_CONTAINER_TOOLS=ON")
+  set(BUILD_CONTAINER_TOOLS ON)
+endif()
+
+if(BUILD_ENCRYPTION_TOOLS)
+  find_package(OpenSSL REQUIRED) # AES-CBC for the cbcs scheme
+endif()
+
+# ---- Library (common encryption: keyspec, cbcs cipher, subsample mapping, sample spans) ----
+if(BUILD_CONTAINER_TOOLS)
+  add_library(av2_cenc STATIC src/cenc/protection.cpp)
+  target_include_directories(av2_cenc PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_link_libraries(av2_cenc PUBLIC av2_obu)
+  target_compile_features(av2_cenc PUBLIC cxx_std_17)
+  if(BUILD_ENCRYPTION_TOOLS)
+    target_sources(av2_cenc PRIVATE
+      src/cenc/cbcs_cipher.cpp
+      src/cenc/subsample_mapper.cpp
+      src/cenc/sample_encryptor.cpp
+      src/cenc/sample_spans.cpp
+    )
+    target_link_libraries(av2_cenc PRIVATE OpenSSL::Crypto)
+  endif()
+  target_compile_options(av2_cenc PRIVATE
+    $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic>
+    $<$<CXX_COMPILER_ID:MSVC>:/W4>
+  )
+endif()
+
 if(BUILD_CONTAINER_TOOLS)
   message(STATUS "Building container tools (av2_mux / av2_demux) with libisomedia")
 

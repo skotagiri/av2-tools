@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -23,8 +24,21 @@
 
 #include "av2_codec_config.h"
 #include "colr_info.h"
+#include <av2_cenc/protection.h>
+#include <av2_cenc/sample_encryptor.h>
 
 namespace av2_obu {
+
+// Contents of the 'schm' and 'tenc' boxes written into a protected sample entry.
+struct TrackEncryption {
+  uint32_t scheme_type = 0x63626373;  // 'cbcs'
+  uint8_t crypt_byte_block = 1;
+  uint8_t skip_byte_block = 9;
+  bool is_protected = true;
+  uint8_t per_sample_iv_size = 0;  // 0 means constant_iv is used
+  std::array<uint8_t, 16> kid{};
+  std::vector<uint8_t> constant_iv;
+};
 
 // Codec-agnostic libisomedia wrapper for a single AV2 video track. Supports
 // multiple sample entries (stsd) on the track, one per CVS whose configOBUs
@@ -59,6 +73,20 @@ public:
   uint32_t add_sample_entry(const OutOfBandAV2CodecConfigurationBox& av2c, uint16_t width,
                             uint16_t height, const std::optional<ColrInfo>& colr);
 
+#ifdef AV2_ENCRYPTION
+  // Turns sample entry desc_idx into 'encv' with sinf{frma, schm, schi{tenc}}. Call after the
+  // last colr/pixi/pasp for that entry and before its first add_sample().
+  bool add_protection(const TrackEncryption& encryption, uint32_t desc_idx = 1);
+
+  // Turns on the CENC sample auxiliary information: every add_sample() must then pass its
+  // SampleEncryption. `track_default` is what the 'tenc' boxes carry. `protection` must outlive
+  // the writer. Must be called before the first add_sample().
+  bool set_encryption(const ProtectionStrategy& protection);
+
+  // Writes a 'pssh' box into the movie.
+  bool add_pssh(const PsshSpec& pssh);
+#endif
+
   // Must be called before any add_sample()
   bool enable_signed_composition_offsets();
 
@@ -76,8 +104,11 @@ public:
   // desc_idx selects which sample entry (from add_video_track_*()/add_sample_entry())
   // this sample belongs to. Changing desc_idx from the previous call forces a
   // chunk flush first, since a chunk cannot span sample entries.
+  // `encryption` is the CENC description of the (already encrypted) sample; required after
+  // set_encryption(), ignored otherwise.
   bool add_sample(const std::vector<uint8_t>& bytes, uint32_t duration, bool is_sync,
-                  int32_t composition_offset = 0, uint32_t desc_idx = 1);
+                  int32_t composition_offset = 0, uint32_t desc_idx = 1,
+                  const SampleEncryption* encryption = nullptr);
 
   // One flush_chunk() = one MP4AddMediaSamples() call = one stsc chunk.
   bool flush_chunk();
@@ -119,6 +150,11 @@ private:
   uint32_t fragment_count_ = 0;
 
   bool attach_colr_nclx(MP4Handle entry, const ColrInfo& info);
+
+  // Set by set_encryption(); implemented in mp4_protection.cpp.
+  const ProtectionStrategy* protection_ = nullptr;
+  std::vector<SampleEncryption> pending_encryption_;  // samples of the buffered chunk or fragment
+  bool add_sample_encryption(const SampleEncryption& s);
 };
 
 }  // namespace av2_obu

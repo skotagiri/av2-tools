@@ -42,3 +42,19 @@ if(BUILD_CONTAINER_TOOLS)
     LIBS av2_mux_impl av2_demux_impl libisomediafile
     INCLUDES ${CMAKE_SOURCE_DIR}/apps/av2_mux ${CMAKE_SOURCE_DIR}/apps/av2_demux)
 endif()
+
+if(BUILD_ENCRYPTION_TOOLS)
+  av2_add_test(test_subsample_mapper SubsampleMapperTests
+    SOURCES core/test_subsample_mapper.cpp LIBS av2_cenc)
+  av2_add_test(test_cbcs_cipher CbcsCipherTests
+    SOURCES core/test_cbcs_cipher.cpp LIBS av2_cenc)
+  av2_add_test(test_sample_spans SampleSpansTests
+    SOURCES core/test_sample_spans.cpp LIBS av2_cenc)
+  av2_add_test(test_sample_encryptor SampleEncryptorTests
+    SOURCES core/test_sample_encryptor.cpp LIBS av2_cenc)
+  av2_add_test(test_mp4_protection Mp4ProtectionTests
+    SOURCES core/test_mp4_protection.cpp
+    LIBS av2_mux_impl av2_cenc libisomediafile)
+  target_compile_definitions(test_mp4_protection PRIVATE
+    AV2_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+endif()

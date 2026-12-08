@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "colr_info.h"
+#include <av2_cenc/protection.h>
 #include <av2_obu/core/obu_parser.h>
 
 namespace av2_obu {
@@ -68,14 +69,8 @@ struct MuxStrategy {
     bool daisy_chain_sidx = false;
   } fragmentation;
 
-  // Hooks for CENC; not yet wired through.
-  struct Encryption {
-    bool enabled = false;
-    uint32_t scheme = 0;
-    std::vector<uint8_t> kid;
-    uint32_t pattern_crypt_block_count = 0;
-    uint32_t pattern_skip_block_count = 0;
-  } encryption;
+  // Set when --keyspec is given; sample entries are written as protected.
+  std::optional<ProtectionStrategy> protection;
 };
 
 struct UserOptions {
@@ -89,6 +84,7 @@ struct UserOptions {
   std::string colr_override;
   bool fragmented = false;
   uint32_t fragment_duration_ms = 0;
+  std::optional<ProtectionStrategy> keyspec;
 };
 
 // Accepts either a CICP profile name (see colr_info.h::supported_colr_profile_names())

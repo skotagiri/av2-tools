@@ -24,6 +24,7 @@
 #include "mp4_writer.h"
 #include "mux_strategy.h"
 #include "ref_frame_buffer.h"
+#include <av2_cenc/sample_encryptor.h>
 
 namespace av2_obu {
 
@@ -51,6 +52,8 @@ public:
 private:
   bool setup_video_track(const OBUParser& parser);
   bool check_doh_lifter_supported(const OBUParser& parser);
+  bool protect_sample_entry(uint32_t desc_idx);
+  void load_encryptor_headers(uint32_t desc_idx);
   bool write_tu(const TemporalUnit& tu, uint32_t tu_index, int32_t composition_offset);
   bool assemble_sample_bytes(const TemporalUnit& tu, std::vector<uint8_t>& out);
   std::vector<int32_t> compute_composition_offsets(const OBUParser& parser,
@@ -74,6 +77,10 @@ private:
 
   // Maps TU index -> desc_idx, populated during setup_video_track().
   std::vector<uint32_t> tu_desc_idx_;
+
+  // Set up in package() when a keyspec is given: encrypts each sample in write_tu().
+  std::unique_ptr<SampleEncryptor> encryptor_;
+  uint32_t encryptor_desc_idx_ = 0;
 
   bool use_inband_ = false;
 

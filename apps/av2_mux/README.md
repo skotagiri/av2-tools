@@ -33,3 +33,28 @@ This fetches MPEG's libisomedia reference implementation automatically.
 ```
 
 See `--help` for the full flag list.
+
+## Encryption keyspec (`-k`, `--keyspec`)
+
+Needs a build with `BUILD_ENCRYPTION_TOOLS=ON`. The JSON file holds `scheme` (`cbcs`), `pattern`,
+`keys` and optionally `pssh`, plus the layer-to-key rules in one of two forms:
+
+- `layer_key_association`: one array of rules for the whole stream.
+- `layer_key_associations` and `key_rotation`: several rule sets with an `id`, and the samples that
+  use each. Ranges are 0-based, in decode order, inclusive, listed from sample 0 without gaps or
+  overlap. Only the last range may omit `to`. A single association needs no `key_rotation`.
+
+```json
+"layer_key_associations": [
+  { "id": 0, "rules": [ {"protected": true, "kid": "<K1>"},
+                        {"xlayer_id": 1, "protected": true, "kid": "<K2>"} ] },
+  { "id": 1, "rules": [ {"protected": true, "kid": "<K3>"} ] }
+],
+"key_rotation": [
+  { "samples": {"from": 0,  "to": 47}, "layer_key_association_id": 0 },
+  { "samples": {"from": 48},           "layer_key_association_id": 1 }
+]
+```
+
+Each rule set needs a catch-all rule (no layer fields). The one that covers sample 0 sets the track
+default in `tenc`. Samples whose protection differs get `seig` sample groups.

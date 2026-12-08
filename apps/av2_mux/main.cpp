@@ -16,6 +16,7 @@
 #include "av2_muxer.h"
 #include "mux_log.h"
 #include "mux_strategy.h"
+#include <av2_cenc/protection.h>
 #include <av2_obu/av2_obu.h>
 #include <av2_obu/version.h>
 
@@ -41,11 +42,14 @@ int main(int argc, char** argv) {
 
   std::string input;
   std::string output;
+  std::string keyspec;
+
   UserOptions opts;
   bool verbose = false;
 
   app.add_option("input", input, "Input AV2 bitstream (.bin, .obu, .av2)")->required();
   app.add_option("-o,--output", output, "Output MP4 file")->required();
+
   CLI::Option* fps_opt =
     app.add_option("--fps", opts.frame_rate,
                    "Frame rate override (precedence: --fps > CI timing_info > default 30)");
@@ -75,6 +79,7 @@ int main(int argc, char** argv) {
   app.add_option("--fragment-duration", opts.fragment_duration_ms,
                  "Target fragment duration in ms (implies --fragmented; 0 = split at sync samples)");
   app.add_flag("-v,--verbose", verbose, "Enable verbose/debug logging");
+  app.add_option("-k,--keyspec", keyspec,"Encryption keys spec as JSON");
 
   CLI11_PARSE(app, argc, argv);
   setup_logging(verbose);
@@ -89,6 +94,13 @@ int main(int argc, char** argv) {
   }
   if (!opts.colr_override.empty() && !parse_colr_override(opts.colr_override)) {
     return 2;  // parse_colr_override already logged the diagnostic
+  }
+
+  if (!keyspec.empty()) {
+    opts.keyspec = load_keyspec(keyspec);
+    if (!opts.keyspec) {
+      return 2;  // load_keyspec already logged the diagnostic
+    }
   }
 
   MUX_DEBUG("Muxing {} -> {}", input, output);
