@@ -1,13 +1,26 @@
-add_executable(av2_demux
-  main.cpp
-  av2_demuxer.cpp
+add_library(av2_demux_impl STATIC av2_demuxer.cpp)
+
+target_include_directories(av2_demux_impl
+  PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${libisomedia_SOURCE_DIR}/IsoLib/libisomediafile/src
 )
+
+target_link_libraries(av2_demux_impl
+  PUBLIC
+    av2_obu
+    libisomediafile
+)
+
+set_property(TARGET av2_demux_impl PROPERTY CXX_STANDARD 17)
+set_property(TARGET av2_demux_impl PROPERTY CXX_STANDARD_REQUIRED ON)
+
+add_executable(av2_demux main.cpp)
 
 target_link_libraries(av2_demux
   PRIVATE
-    av2_obu
+    av2_demux_impl
     CLI11::CLI11
-    libisomediafile
 )
 
 target_compile_options(av2_demux PRIVATE
